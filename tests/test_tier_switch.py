@@ -159,11 +159,13 @@ def test_station_model_matrices_and_constants():
         assert "gemini-3.8-flash" not in model_id
         assert "gemini-4-argon" not in model_id
 
-    # Invariant constants (Slice 1 keeps PRO_TRANSPORT untouched; Slice 2 unifies transport)
+    # Invariant constants (Slice 2 #10: unified Swarm transport for both Pro & Ultra)
     assert PRO_BRANCH == "main"
     assert ULTRA_BRANCH == "ultra"
-    assert PRO_TRANSPORT == "invoke_subagent"
+    assert PRO_TRANSPORT == "swarm"
     assert ULTRA_TRANSPORT == "swarm"
+    assert tier.default_transport("pro") == "swarm"
+    assert tier.default_transport("ultra") == "swarm"
     assert VALID_TIERS == ("pro", "ultra")
 
 
@@ -282,7 +284,7 @@ def test_get_tier_status_fallback_to_main_branch(tmp_path):
     state = get_tier_status(repo, state_path=state_file)
     assert state.tier == "pro"
     assert state.branch == "main"
-    assert state.transport == "invoke_subagent"
+    assert state.transport == "swarm"
     assert state.station_models == PRO_STATION_MODELS
 
 
@@ -393,7 +395,7 @@ def test_switch_tier_to_pro_switches_to_main_and_updates_state(tmp_path):
     assert "Edge Execution Tier: PRO" in card
     assert state.tier == "pro"
     assert state.branch == "feat/my-work"
-    assert state.transport == "invoke_subagent"
+    assert state.transport == "swarm"
     assert state.station_models == PRO_STATION_MODELS
     assert get_current_branch(repo) == "feat/my-work"
 
@@ -571,6 +573,7 @@ def test_format_tier_card_renders_all_eight_stations():
     )
     pro_card = format_tier_card(pro_state)
     assert "### ⚡ Edge Execution Tier: PRO" in pro_card
+    assert "swarm (Shared message board)" in pro_card
     assert "`gemini-4-neon-high`" in pro_card
     assert "`gemini-4-hydrogen-medium`" in pro_card
     assert "gemini-3.8-flash" not in pro_card
@@ -680,11 +683,20 @@ def test_skills_edge_pro_and_ultra_definitions():
     assert "name: edge-pro" in pro_content
     assert "description:" in pro_content
     assert "switch pro" in pro_content
+    assert "swarm" in pro_content.lower()
+    assert "gemini-4-neon" in pro_content
+    assert "gemini-4-hydrogen" in pro_content
+    assert "gemini-3.8-flash" not in pro_content
+    assert "Agent Transport:** `invoke_subagent`" not in pro_content
 
     ultra_content = ultra_skill.read_text(encoding="utf-8")
     assert "name: edge-ultra" in ultra_content
     assert "description:" in ultra_content
     assert "switch ultra" in ultra_content
+    assert "swarm" in ultra_content.lower()
+    assert "gemini-4-neon" in ultra_content
+    assert "gemini-4-hydrogen" in ultra_content
+    assert "gemini-4-hydrogen-xhigh" not in ultra_content
     assert "station_models.json" in ultra_content
     assert "--checkout" in ultra_content
     assert "set-model" in ultra_content
@@ -714,7 +726,7 @@ def test_station_models_ssot_load_and_apply_effort(tmp_path):
     assert ssot_data["tiers"]["ultra"]["branch"] == "main"
     assert ssot_data["tiers"]["ultra"]["transport"] == "swarm"
     assert ssot_data["tiers"]["pro"]["branch"] == "main"
-    assert ssot_data["tiers"]["pro"]["transport"] == PRO_TRANSPORT
+    assert ssot_data["tiers"]["pro"]["transport"] == "swarm"
 
     expected_ultra_spec = {
         "spec_writer": ("gemini-4-neon-high", "high", None),
@@ -861,6 +873,7 @@ def test_legacy_edge_tier_json_ignores_stale_frozen_station_models(tmp_path):
     loaded_pro = get_tier_status(repo, state_path=state_file)
     assert loaded_pro.tier == "pro"
     assert loaded_pro.branch == "main"
+    assert loaded_pro.transport == "swarm", "Legacy invoke_subagent transport must upgrade live to swarm"
     assert loaded_pro.station_models["spec_critic"] == "gemini-4-neon-high"
     assert loaded_pro.station_models["spec_writer"] == "gemini-4-neon-medium"
     assert loaded_pro.station_models["seam_architect"] == "gemini-4-neon-high"
@@ -1078,6 +1091,78 @@ def test_resolve_swarm_default_model_uses_neon_hydrogen_matrix(tmp_path, monkeyp
     assert resolve_swarm_default_model("qa_engineer") == "gemini-4-hydrogen-medium"
 
     unknown_fallback = resolve_swarm_default_model("unregistered_helper")
-    assert "hydrogen" in unknown_fallback
+    assert unknown_fallback == "gemini-4-hydrogen-high"
     assert "gemini-3.8-flash" not in unknown_fallback
     assert "gemini-4-argon" not in unknown_fallback
+
+
+def test_active_tier_swarm_ssot_preload_overrides_and_zero_subprocess_default(tmp_path, monkeypatch):
+    """Slice 2 (#10): swarm_ssot resolves active tier (pro/ultra) + overrides with zero subprocesses and preserves load_ultra_ssot_config."""
+    import tools.brigade.guard.swarm_ssot as swarm_ssot
+
+    load_active = getattr(swarm_ssot, "load_active_ssot_config", None)
+    assert callable(load_active), "tools.brigade.guard.swarm_ssot must define load_active_ssot_config()"
+    assert callable(getattr(swarm_ssot, "load_ultra_ssot_config", None)), "load_ultra_ssot_config() alias must be preserved"
+
+    # 1. Active tier == 'pro': preloads Pro Neon/Hydrogen models & fork
+    state_file = tmp_path / "active_pro_tier.json"
+    state_file.write_text(
+        json.dumps({"tier": "pro", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(state_file))
+
+    pro_cfg = load_active()
+    assert pro_cfg["seam_architect"]["model"] == "gemini-4-neon-high"
+    assert pro_cfg["examiner"]["model"] == "gemini-4-neon-medium"
+    assert pro_cfg["examiner"]["fork"] == "spec_writer"
+    assert pro_cfg["coder"]["model"] == "gemini-4-hydrogen-medium"
+    assert pro_cfg["spec_critic"]["model"] == "gemini-4-neon-high"
+
+    preload_pro_ex = swarm_ssot.resolve_swarm_ssot_preload("examiner", {"action": "add", "name": "examiner", "brief": "Audit"})
+    assert preload_pro_ex is not None
+    assert preload_pro_ex["model"] == "gemini-4-neon-medium"
+    assert preload_pro_ex["fork"] == "spec_writer"
+
+    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-4-hydrogen-medium"
+    assert swarm_ssot.resolve_swarm_default_model("unregistered_helper") == "gemini-4-hydrogen-medium"
+
+    # Backward-compat load_ultra_ssot_config() still loads Ultra SSOT even while active tier is Pro
+    ultra_alias_cfg = swarm_ssot.load_ultra_ssot_config()
+    assert ultra_alias_cfg["seam_architect"]["model"] == "gemini-4-neon-xhigh"
+    assert ultra_alias_cfg["spec_critic"]["model"] == "claude-opus-5-5-high"
+
+    # 2. Per-tier overrides merged dynamically into active-tier preload and default model
+    state_file.write_text(
+        json.dumps(
+            {
+                "tier": "pro",
+                "branch": "main",
+                "overrides": {"pro": {"coder": "gemini-4-neon-high"}, "ultra": {"coder": "claude-opus-5-5-high"}},
+                "updated_at": "2026-12-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_active()["coder"]["model"] == "gemini-4-neon-high"
+    preload_override = swarm_ssot.resolve_swarm_ssot_preload("coder", {"action": "add", "name": "coder", "brief": "Implement"})
+    assert preload_override is not None
+    assert preload_override["model"] == "gemini-4-neon-high"
+    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-4-neon-high"
+
+    # 3. Missing edge_tier.json -> zero git subprocesses (allow_git_fallback=False) and defaults to SSOT default_tier ('pro')
+    missing_state = tmp_path / "missing_tier_state.json"
+    monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(missing_state))
+
+    def _forbid_subprocess(*args, **kwargs):
+        raise AssertionError("swarm_ssot must NOT spawn git subprocesses (must use allow_git_fallback=False)")
+
+    monkeypatch.setattr(subprocess, "run", _forbid_subprocess)
+    monkeypatch.setattr(tier, "get_current_git_branch", _forbid_subprocess)
+
+    default_cfg = load_active()
+    assert default_cfg["coder"]["model"] == "gemini-4-hydrogen-medium"
+    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-4-hydrogen-medium"
+    preload_default = swarm_ssot.resolve_swarm_ssot_preload("spec_writer", {"action": "add", "name": "spec_writer", "brief": "Spec"})
+    assert preload_default is not None
+    assert preload_default["model"] == "gemini-4-neon-medium"

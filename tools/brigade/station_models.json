@@ -50,7 +50,7 @@
     },
     "pro": {
       "branch": "main",
-      "transport": "invoke_subagent",
+      "transport": "swarm",
       "stations": {
         "spec_writer": {
           "model": "gemini-4-neon-medium",

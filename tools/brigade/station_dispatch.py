@@ -79,17 +79,19 @@ def build_swarm_dispatch_directive(
     brief: str,
     fork: Optional[str] = None,
     model: Optional[str] = None,
+    tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Constructs a ready-to-call swarm tool directive dictionary for station addition,
-    attaching SSOT model and fork metadata (e.g. examiner -> spec_writer).
+    attaching active-tier SSOT model and fork metadata (e.g. examiner -> spec_writer).
     """
     role_slug = role.value if isinstance(role, StationRole) else str(role).strip().lower()
-    resolved_model = model or resolve_default_station_model(role_slug, tier="ultra")
+    eff_tier = _resolve_effective_tier(tier)
+    resolved_model = model or resolve_default_station_model(role_slug, tier=eff_tier)
 
     eff_fork = fork
     if eff_fork is None:
-        ssot_fork = _lookup_ssot_entry(role_slug, "ultra").get("fork")
+        ssot_fork = _lookup_ssot_entry(role_slug, eff_tier).get("fork")
         eff_fork = str(ssot_fork) if ssot_fork else None
 
     directive: Dict[str, Any] = {
@@ -128,7 +130,7 @@ def build_spec_critic_dispatch(
     tier: Optional[str] = None,
     issue_number: Optional[int] = None,
 ) -> Tuple[str, Dict[str, Any], Path]:
-    """Persist critic prompt to disk and build Ultra Swarm or Pro Subagent dispatch directive."""
+    """Persist critic prompt to disk and build unified native_swarm dispatch directive for Pro & Ultra."""
     eff_tier = _resolve_effective_tier(tier)
     if issue_number is not None:
         prompt_file = repo_path / ".edge" / "cache" / "issues" / f"{int(issue_number)}-critic-prompt.md"
@@ -141,6 +143,4 @@ def build_spec_critic_dispatch(
         f"Execute zero-context Spec Critic review for `{spec_path.name}`. "
         f"Read full rubric and specification prompt at `{prompt_file}` and write your <400-word critique to `{report_hint}`."
     )
-    if eff_tier == "ultra":
-        return "native_swarm", build_swarm_dispatch_directive("spec_critic", brief), prompt_file
-    return "native_subagent", build_subagent_dispatch_directive("spec_critic", brief), prompt_file
+    return "native_swarm", build_swarm_dispatch_directive("spec_critic", brief, tier=eff_tier), prompt_file

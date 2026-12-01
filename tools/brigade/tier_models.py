@@ -19,7 +19,7 @@ EFFORT_CAPABLE_FAMILIES: Tuple[str, ...] = (
 )
 PRO_BRANCH: str = "main"
 ULTRA_BRANCH: str = "ultra"
-PRO_TRANSPORT: str = "invoke_subagent"
+PRO_TRANSPORT: str = "swarm"
 ULTRA_TRANSPORT: str = "swarm"
 
 PRO_STATION_MODELS: Dict[str, str] = {

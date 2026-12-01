@@ -24,7 +24,7 @@ def is_active_station_for_role(info: Any, canonical: str, parent_cid: str) -> bo
     info_parent = info.get("parentConversationId", "")
     if st_role != canonical or (parent_cid and info_parent and parent_cid != info_parent):
         return False
-    return info.get("status", "IDLE") not in ("EXHAUSTED", "ROTATED", "TERMINATED")
+    return info.get("status", "IDLE") not in ("EXHAUSTED", "ROTATED", "TERMINATED", "STALE")
 
 
 def is_browser_invocation(args: Dict[str, Any]) -> bool:

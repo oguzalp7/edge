@@ -550,17 +550,24 @@ class TestBrigadeGuard(unittest.TestCase):
             self.assertNotIn("chrome-devtools-mcp", msg)
 
     def test_pre_invocation_injections(self):
-        # Orchestrator
-        with patch.object(guard, "detect_session_role", return_value=("ORCHESTRATOR", "test")):
+        # Orchestrator (unified Swarm protocol across both Pro and Ultra)
+        tier_file = Path(self.temp_dir.name) / "edge_tier.json"
+        tier_file.write_text(
+            json.dumps({"tier": "pro", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"EDGE_TIER_STATE_PATH": str(tier_file)}), patch.object(
+            guard, "detect_session_role", return_value=("ORCHESTRATOR", "test")
+        ):
             res = guard.handle_pre_invocation({})
             self.assertTrue(len(res["injectSteps"]) > 0)
             msg = res["injectSteps"][0]["ephemeralMessage"]
             self.assertIn("Sovereign Commander", msg)
             self.assertIn("Canonical Brigade Stations", msg)
-            if hasattr(guard, "_handle_swarm_guard") or "ULTRA SWARM MODE" in msg:
-                self.assertIn("Ultra Swarm-Native Station Dispatch Protocol", msg)
-            else:
-                self.assertIn("Anti-Graveyard Protocol", msg)
+            self.assertIn("swarm", msg.lower())
+            self.assertIn("post_message", msg)
+            self.assertIn("read_board", msg)
+            self.assertIn("station_models.json", msg)
 
         # Examiner station worker
         with patch.object(guard, "detect_session_role", return_value=("EXAMINER", "test")):
@@ -2201,29 +2208,37 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
             self.assertEqual(res_ban.get("decision"), "deny", f"Expected {banned_name} to be banned")
             self.assertIn("EDGE SWARM DAEMON BAN", res_ban.get("reason", ""))
 
-        # 2. SSOT Auto-Preload injects model + fork="spec_writer" for examiner
-        res_ex = guard.handle_pre_tool({
-            "conversationId": "orch-1",
-            "toolCall": {
-                "name": "swarm",
-                "args": {"action": "add", "name": "examiner", "brief": "Audit PR"},
-            },
-        })
-        self.assertEqual(res_ex.get("decision"), "allow")
-        self.assertIn("overwrite", res_ex)
-        self.assertEqual(res_ex["overwrite"].get("model"), "gemini-4-neon-high")
-        self.assertEqual(res_ex["overwrite"].get("fork"), "spec_writer")
+        # Isolate active tier to 'ultra' so SSOT preload assertions stay hermetic across machines
+        ultra_tier_file = self.temp_path / "swarm_preload_ultra_tier.json"
+        ultra_tier_file.write_text(
+            json.dumps({"tier": "ultra", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+            encoding="utf-8",
+        )
 
-        # Effort override applies suffix via apply_effort_to_model
-        res_coder = guard.handle_pre_tool({
-            "conversationId": "orch-1",
-            "toolCall": {
-                "name": "swarm",
-                "args": {"action": "add", "name": "coder", "effort": "xhigh", "brief": "Implement"},
-            },
-        })
-        self.assertEqual(res_coder.get("decision"), "allow")
-        self.assertEqual(res_coder.get("overwrite", {}).get("model"), "gemini-4-hydrogen-xhigh")
+        # 2. SSOT Auto-Preload injects model + fork="spec_writer" for examiner
+        with patch.dict(os.environ, {"EDGE_TIER_STATE_PATH": str(ultra_tier_file)}):
+            res_ex = guard.handle_pre_tool({
+                "conversationId": "orch-1",
+                "toolCall": {
+                    "name": "swarm",
+                    "args": {"action": "add", "name": "examiner", "brief": "Audit PR"},
+                },
+            })
+            self.assertEqual(res_ex.get("decision"), "allow")
+            self.assertIn("overwrite", res_ex)
+            self.assertEqual(res_ex["overwrite"].get("model"), "gemini-4-neon-high")
+            self.assertEqual(res_ex["overwrite"].get("fork"), "spec_writer")
+
+            # Effort override applies suffix via apply_effort_to_model
+            res_coder = guard.handle_pre_tool({
+                "conversationId": "orch-1",
+                "toolCall": {
+                    "name": "swarm",
+                    "args": {"action": "add", "name": "coder", "effort": "xhigh", "brief": "Implement"},
+                },
+            })
+            self.assertEqual(res_coder.get("decision"), "allow")
+            self.assertEqual(res_coder.get("overwrite", {}).get("model"), "gemini-4-hydrogen-xhigh")
 
         # 3. AFK mode blocks swarm(action="add")
         with patch.dict(os.environ, {"EDGE_AFK": "1", "EDGE_AFK_MODE": "strict"}):
@@ -2246,6 +2261,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         stations = self.store.load().get_stations()
         self.assertIn(swarm_cid, stations)
         self.assertEqual(stations[swarm_cid]["canonicalRole"], "CODER")
+        self.assertEqual(stations[swarm_cid].get("swarmName"), "coder")
         brigade_json = json.loads((repo_dir / ".edge" / "brigade.json").read_text(encoding="utf-8"))
         self.assertEqual(brigade_json["stations"]["CODER"]["conversation_id"], swarm_cid)
 
@@ -2264,6 +2280,8 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         self.assertEqual(self.store.load().get_stations()[swarm_cid]["status"], "TERMINATED")
 
     def test_pre_invocation_tier_aware_orchestrator_and_swarm_transcript_detection(self):
+        import subprocess
+
         self.assertIsNotNone(getattr(guard, "_handle_swarm_guard", None), "orchestrator_guard must define _handle_swarm_guard")
 
         repo_dir = self.temp_path / "tier_repo"
@@ -2273,16 +2291,46 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         with patch.dict(os.environ, {"EDGE_TIER_STATE_PATH": str(tier_file)}), patch.object(
             guard, "detect_session_role", return_value=("ORCHESTRATOR", "test")
         ):
-            tier_file.write_text(json.dumps({"tier": "pro", "branch": "main", "transport": "invoke_subagent"}), encoding="utf-8")
+            # 1. Pro tier -> Unified Swarm protocol (NO invoke_subagent / manage_subagents)
+            tier_file.write_text(
+                json.dumps({"tier": "pro", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+                encoding="utf-8",
+            )
             res_pro = guard.handle_pre_invocation({"conversationId": "orch-pro", "cwd": str(repo_dir)})
             msg_pro = res_pro["injectSteps"][0]["ephemeralMessage"]
-            self.assertIn("Anti-Graveyard Protocol", msg_pro)
+            self.assertIn("PRO", msg_pro.upper())
+            self.assertIn("swarm", msg_pro.lower())
+            self.assertIn("post_message", msg_pro)
+            self.assertIn("read_board", msg_pro)
+            self.assertIn("station_models.json", msg_pro)
+            self.assertNotIn("invoke_subagent", msg_pro)
+            self.assertNotIn("manage_subagents", msg_pro)
 
-            tier_file.write_text(json.dumps({"tier": "ultra", "branch": "main", "transport": "swarm"}), encoding="utf-8")
+            # 2. Ultra tier -> Unified Swarm protocol with Neon/Hydrogen (no stale gemini-4-hydrogen-xhigh)
+            tier_file.write_text(
+                json.dumps({"tier": "ultra", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+                encoding="utf-8",
+            )
             res_ultra = guard.handle_pre_invocation({"conversationId": "orch-ultra", "cwd": str(repo_dir)})
             msg_ultra = res_ultra["injectSteps"][0]["ephemeralMessage"]
-            self.assertIn("ULTRA SWARM MODE", msg_ultra)
-            self.assertIn("Ultra Swarm-Native Station Dispatch Protocol", msg_ultra)
+            self.assertIn("ULTRA", msg_ultra.upper())
+            self.assertIn("swarm", msg_ultra.lower())
+            self.assertIn("post_message", msg_ultra)
+            self.assertIn("read_board", msg_ultra)
+            self.assertIn("station_models.json", msg_ultra)
+            self.assertNotIn("gemini-4-hydrogen-xhigh", msg_ultra)
+
+            # 3. Missing edge_tier.json -> zero git subprocesses on pre_invocation hot path
+            tier_file.unlink()
+            with patch.object(
+                subprocess,
+                "run",
+                side_effect=AssertionError("pre_invocation must NOT spawn git subprocesses"),
+            ):
+                res_missing = guard.handle_pre_invocation({"conversationId": "orch-missing", "cwd": str(repo_dir)})
+            msg_missing = res_missing["injectSteps"][0]["ephemeralMessage"]
+            self.assertIn("swarm", msg_missing.lower())
+            self.assertIn("post_message", msg_missing)
 
         tp_swarm = self._write_transcript("swarm_canonical_station.jsonl", [{
             "step_index": 0,
@@ -2291,6 +2339,300 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         }])
         role_sw, _ = guard.detect_session_role({"conversationId": "unreg-sw-2", "transcriptPath": str(tp_swarm)})
         self.assertEqual(role_sw, "CODER")
+
+    # ------------------------------------------------------------------
+    # Slice 2 (#10): Swarm Anti-Graveyard Guard ([INV-ORCH-ELEPHANT-REUSE])
+    # ------------------------------------------------------------------
+
+    def _seed_swarm_station(
+        self,
+        cid: str,
+        canonical_role: str,
+        parent_cid: str,
+        *,
+        status: str = "IDLE",
+        tokens: int = 12_000,
+        heat_zone: str = "GREEN",
+        last_active_at: str = "",
+        registered_at: str = "",
+        swarm_name: str | None = None,
+    ) -> None:
+        from datetime import datetime, timezone
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        env = self.store.load()
+        rec = {
+            "conversationId": cid,
+            "role": canonical_role,
+            "canonicalRole": canonical_role,
+            "parentConversationId": parent_cid,
+            "status": status,
+            "model": "gemini-4-hydrogen-medium",
+            "registeredAt": registered_at if registered_at != "" else now_iso,
+            "lastActiveAt": last_active_at if last_active_at != "" else now_iso,
+            "tokenHeat": {"tokens": tokens, "heatZone": heat_zone, "heat_zone": heat_zone},
+        }
+        if swarm_name is not None:
+            rec["swarmName"] = swarm_name
+        env.get_stations()[cid] = rec
+        self.store.save(env)
+
+    def test_swarm_anti_graveyard_denies_duplicate_elephants_and_uses_swarm_name(self):
+        import tools.brigade.guard.swarm_guard as swarm_guard
+
+        self.assertEqual(
+            getattr(swarm_guard, "SWARM_STALE_TTL_SECONDS", None),
+            3600,
+            "swarm_guard must define SWARM_STALE_TTL_SECONDS = 3600",
+        )
+
+        # 1. All 6 persistent Elephant roles are denied when an active GREEN worker exists in same parent_cid
+        parent_cid = "orch-elephant-1"
+        elephant_cases = [
+            ("spec_writer", "SPEC_WRITER"),
+            ("researcher", "RESEARCHER"),
+            ("seam_architect", "SEAM_ARCHITECT"),
+            ("coder", "CODER"),
+            ("surgeon", "SURGEON"),
+            ("qa_engineer", "QA_ENGINEER"),
+        ]
+        for slug, canonical in elephant_cases:
+            self._seed_swarm_station(
+                f"cid-{slug}-1",
+                canonical,
+                parent_cid,
+                swarm_name=slug,
+            )
+            res = guard.handle_pre_tool({
+                "conversationId": parent_cid,
+                "toolCall": {"name": "swarm", "args": {"action": "add", "name": slug, "brief": f"Work {slug}"}},
+            })
+            self.assertEqual(res.get("decision"), "deny", f"Duplicate GREEN elephant '{slug}' must be denied")
+            reason = res.get("reason", "")
+            self.assertIn("post_message", reason)
+            self.assertIn(f"@{slug}", reason)
+
+        # Non-sharded n=1 and empty tasks=[] must STILL be denied
+        for extra_args in ({"n": 1}, {"tasks": []}):
+            res_non_shard = guard.handle_pre_tool({
+                "conversationId": parent_cid,
+                "toolCall": {
+                    "name": "swarm",
+                    "args": {"action": "add", "name": "coder", "brief": "Duplicate", **extra_args},
+                },
+            })
+            self.assertEqual(res_non_shard.get("decision"), "deny")
+
+        # Non-'add' swarm actions remain allowed even when active GREEN elephant exists
+        for action in ("status", "model", "kill"):
+            res_ok = guard.handle_pre_tool({
+                "conversationId": parent_cid,
+                "toolCall": {"name": "swarm", "args": {"action": action, "name": "coder"}},
+            })
+            self.assertEqual(res_ok.get("decision"), "allow")
+
+        # 2. Custom swarmName persisted via post_tool is emitted in post_message(text="@<handle> ...")
+        custom_parent = "orch-custom-handle"
+        custom_cid = "cccc1111-2222-3333-4444-555566667777"
+        guard.handle_post_tool({
+            "conversationId": custom_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "implementer", "brief": "Code"}},
+            "toolResponse": {"conversationId": custom_cid},
+        })
+        saved = self.store.load().get_stations()[custom_cid]
+        self.assertEqual(saved.get("swarmName"), "implementer")
+
+        res_dup_custom = guard.handle_pre_tool({
+            "conversationId": custom_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Another task"}},
+        })
+        self.assertEqual(res_dup_custom.get("decision"), "deny")
+        self.assertIn("@implementer", res_dup_custom.get("reason", ""))
+        self.assertIn("post_message", res_dup_custom.get("reason", ""))
+
+        # 3. Fallback handle resolution when swarmName is missing: swarm:<name> suffix, then canonical.lower()
+        synth_parent = "orch-synth-handle"
+        self._seed_swarm_station("swarm:my_coder", "CODER", synth_parent, swarm_name=None)
+        res_synth = guard.handle_pre_tool({
+            "conversationId": synth_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Work"}},
+        })
+        self.assertEqual(res_synth.get("decision"), "deny")
+        self.assertIn("@my_coder", res_synth.get("reason", ""))
+
+        legacy_parent = "orch-legacy-handle"
+        self._seed_swarm_station("dddd1111-2222-3333-4444-555566667777", "SURGEON", legacy_parent, swarm_name=None)
+        res_legacy = guard.handle_pre_tool({
+            "conversationId": legacy_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "surgeon", "brief": "Refactor"}},
+        })
+        self.assertEqual(res_legacy.get("decision"), "deny")
+        self.assertIn("@surgeon", res_legacy.get("reason", ""))
+
+    def test_swarm_anti_graveyard_allows_goldfish_sharding_saturation_and_isolation(self):
+        parent_cid = "orch-exemptions-1"
+
+        # 1. Goldfish roles (EXAMINER, SPEC_CRITIC): allowed fresh spawn AND prior record marked ROTATED
+        for slug, canonical in (("examiner", "EXAMINER"), ("spec_critic", "SPEC_CRITIC")):
+            prior_cid = f"cid-{slug}-prior"
+            self._seed_swarm_station(prior_cid, canonical, parent_cid, swarm_name=slug)
+            res_gold = guard.handle_pre_tool({
+                "conversationId": parent_cid,
+                "toolCall": {"name": "swarm", "args": {"action": "add", "name": slug, "brief": "Fresh review"}},
+            })
+            self.assertEqual(res_gold.get("decision"), "allow", f"Goldfish '{slug}' must be allowed fresh spawn")
+            self.assertEqual(
+                self.store.load().get_stations()[prior_cid]["status"],
+                "ROTATED",
+                f"Prior Goldfish '{slug}' must be marked ROTATED",
+            )
+
+        # 2. Explicit sharding fan-out exemptions while active fresh GREEN CODER exists
+        coder_cid = "cid-coder-active"
+        self._seed_swarm_station(coder_cid, "CODER", parent_cid, swarm_name="coder")
+
+        shard_payloads = [
+            {"action": "add", "name": "coder", "tasks": ["a.py", "b.py"], "brief": "Sharded tasks"},
+            {"action": "add", "name": "coder", "n": 2, "brief": "Homogeneous shards"},
+            {"action": "add", "name": "coder-1", "brief": "Numeric shard 1"},
+            {"action": "add", "name": "coder-2", "brief": "Numeric shard 2"},
+        ]
+        for shard_args in shard_payloads:
+            res_sh = guard.handle_pre_tool({
+                "conversationId": parent_cid,
+                "toolCall": {"name": "swarm", "args": shard_args},
+            })
+            self.assertEqual(res_sh.get("decision"), "allow", f"Sharded spawn {shard_args} must be allowed")
+
+        # 3. Different parent_cid is isolated and allowed
+        res_other_parent = guard.handle_pre_tool({
+            "conversationId": "orch-different-session",
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Isolated session"}},
+        })
+        self.assertEqual(res_other_parent.get("decision"), "allow")
+
+        # 4. Saturated worker (>= GREEN_HEAT_THRESHOLD) -> allowed AND prior marked EXHAUSTED
+        sat_parent = "orch-saturated"
+        sat_cid = "cid-coder-saturated"
+        self._seed_swarm_station(
+            sat_cid,
+            "CODER",
+            sat_parent,
+            tokens=guard.GREEN_HEAT_THRESHOLD,
+            heat_zone="YELLOW",
+            swarm_name="coder",
+        )
+        res_sat = guard.handle_pre_tool({
+            "conversationId": sat_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Replacement coder"}},
+        })
+        self.assertEqual(res_sat.get("decision"), "allow")
+        self.assertEqual(self.store.load().get_stations()[sat_cid]["status"], "EXHAUSTED")
+
+        # 5. Non-active statuses (TERMINATED, ROTATED, EXHAUSTED, STALE) are ignored -> allowed
+        for inactive_status in ("TERMINATED", "ROTATED", "EXHAUSTED", "STALE"):
+            st_parent = f"orch-inactive-{inactive_status.lower()}"
+            self._seed_swarm_station(
+                f"cid-coder-{inactive_status.lower()}",
+                "CODER",
+                st_parent,
+                status=inactive_status,
+                swarm_name="coder",
+            )
+            res_inact = guard.handle_pre_tool({
+                "conversationId": st_parent,
+                "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "New coder"}},
+            })
+            self.assertEqual(
+                res_inact.get("decision"),
+                "allow",
+                f"Non-active status '{inactive_status}' must be ignored",
+            )
+
+    def test_swarm_anti_graveyard_stale_ttl_recovery_and_synthetic_cid(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+
+        # 1. Default TTL (3600s): 2-hour-old active GREEN record -> marked STALE and spawn allowed
+        stale_parent = "orch-stale-default"
+        stale_cid = "cid-coder-stale-default"
+        two_hours_ago = (now - timedelta(seconds=7200)).isoformat()
+        self._seed_swarm_station(
+            stale_cid,
+            "CODER",
+            stale_parent,
+            last_active_at=two_hours_ago,
+            registered_at=two_hours_ago,
+            swarm_name="coder",
+        )
+        res_stale = guard.handle_pre_tool({
+            "conversationId": stale_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Fresh after stale"}},
+        })
+        self.assertEqual(res_stale.get("decision"), "allow")
+        self.assertEqual(self.store.load().get_stations()[stale_cid]["status"], "STALE")
+
+        # 2. Env override EDGE_SWARM_STALE_TTL_SECONDS with synthetic swarm:<name> CID exceeding TTL
+        synth_stale_parent = "orch-stale-synth-env"
+        synth_cid = "swarm:coder"
+        two_mins_ago = (now - timedelta(seconds=120)).isoformat()
+        self._seed_swarm_station(
+            synth_cid,
+            "CODER",
+            synth_stale_parent,
+            last_active_at=two_mins_ago,
+            registered_at=two_mins_ago,
+            swarm_name="coder",
+        )
+        with patch.dict(os.environ, {"EDGE_SWARM_STALE_TTL_SECONDS": "60"}):
+            res_env_stale = guard.handle_pre_tool({
+                "conversationId": synth_stale_parent,
+                "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Recover synthetic"}},
+            })
+        self.assertEqual(res_env_stale.get("decision"), "allow")
+        self.assertEqual(self.store.load().get_stations()[synth_cid]["status"], "STALE")
+
+        # 3. Synthetic swarm:<name> record with missing/invalid timestamp -> marked STALE, never bricks swarm add
+        corrupt_parent = "orch-stale-invalid-ts"
+        corrupt_cid = "swarm:researcher"
+        env = self.store.load()
+        env.get_stations()[corrupt_cid] = {
+            "conversationId": corrupt_cid,
+            "role": "RESEARCHER",
+            "canonicalRole": "RESEARCHER",
+            "parentConversationId": corrupt_parent,
+            "status": "IDLE",
+            "lastActiveAt": "not-a-timestamp",
+            "registeredAt": "",
+            "tokenHeat": {"tokens": 0, "heatZone": "GREEN"},
+        }
+        self.store.save(env)
+        res_corrupt = guard.handle_pre_tool({
+            "conversationId": corrupt_parent,
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "researcher", "brief": "Explore"}},
+        })
+        self.assertEqual(res_corrupt.get("decision"), "allow")
+        self.assertEqual(self.store.load().get_stations()[corrupt_cid]["status"], "STALE")
+
+        # 4. Fresh synthetic swarm:<name> record within TTL is still DENIED
+        fresh_synth_parent = "orch-fresh-synth"
+        fresh_synth_cid = "swarm:qa_engineer"
+        self._seed_swarm_station(
+            fresh_synth_cid,
+            "QA_ENGINEER",
+            fresh_synth_parent,
+            last_active_at=now.isoformat(),
+            registered_at=now.isoformat(),
+            swarm_name="qa_engineer",
+        )
+        with patch.dict(os.environ, {"EDGE_SWARM_STALE_TTL_SECONDS": "3600"}):
+            res_fresh = guard.handle_pre_tool({
+                "conversationId": fresh_synth_parent,
+                "toolCall": {"name": "swarm", "args": {"action": "add", "name": "qa_engineer", "brief": "QA"}},
+            })
+        self.assertEqual(res_fresh.get("decision"), "deny")
+        self.assertIn("@qa_engineer", res_fresh.get("reason", ""))
 
 
 if __name__ == "__main__":

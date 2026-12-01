@@ -7643,12 +7643,24 @@ class TestEvidenceFirstReviewAndShipBridge(unittest.TestCase):
         self.assertEqual(resolve_fn("coder", tier="pro"), "gemini-4-hydrogen-medium")
         self.assertEqual(resolve_fn("spec_critic", tier="pro"), "gemini-4-neon-high")
 
-        examiner_dir = directive_fn("examiner", "Audit PR")
+        import inspect
+
+        self.assertIn(
+            "tier",
+            inspect.signature(directive_fn).parameters,
+            "build_swarm_dispatch_directive must accept tier: Optional[str] = None",
+        )
+
+        examiner_dir = directive_fn("examiner", "Audit PR", tier="ultra")
         self.assertEqual(examiner_dir.get("action"), "add")
         self.assertEqual(examiner_dir.get("name"), "examiner")
         self.assertEqual(examiner_dir.get("model"), "gemini-4-neon-high")
         self.assertEqual(examiner_dir.get("brief"), "Audit PR")
         self.assertEqual(examiner_dir.get("fork"), "spec_writer")
+
+        examiner_pro = directive_fn("examiner", "Audit PR", tier="pro")
+        self.assertEqual(examiner_pro.get("model"), "gemini-4-neon-medium")
+        self.assertEqual(examiner_pro.get("fork"), "spec_writer")
 
         coder_dir = directive_fn("coder", "Implement slice", model="claude-opus-5-5-high")
         self.assertEqual(coder_dir.get("model"), "claude-opus-5-5-high")
