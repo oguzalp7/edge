@@ -84,10 +84,18 @@ def test_primary_model_succeeds(tmp_path: Path):
         assert len(tmp_files) == 0
 
 
+def test_critic_model_constants_use_neon_fallback():
+    """Slice 1 (#9): FALLBACK_CRITIC_MODEL must use gemini-4-neon-high with zero retired models."""
+    assert PRIMARY_CRITIC_MODEL == "claude-opus-5-5-high"
+    assert FALLBACK_CRITIC_MODEL == "gemini-4-neon-high"
+    assert "gemini-3.8-flash" not in FALLBACK_CRITIC_MODEL
+    assert "gemini-4-argon" not in FALLBACK_CRITIC_MODEL
+
+
 def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
     """
     Test 2: Primary fails with quota error (returncode=1, stderr 'Error 429: quota exhausted').
-    Automatically falls back to gemini-3.8-flash-high, succeeds, and marks fallback_triggered=True.
+    Automatically falls back to gemini-4-neon-high, succeeds, and marks fallback_triggered=True.
     """
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
@@ -112,6 +120,7 @@ def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
         result = run_spec_critique(repo_dir, "slice-booking.md")
 
         assert result.success is True
+        assert result.model_used == "gemini-4-neon-high"
         assert result.model_used == FALLBACK_CRITIC_MODEL
         assert result.fallback_triggered is True
         assert result.error is None
@@ -125,14 +134,14 @@ def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
 
         call_2_cmd = mock_run.call_args_list[1][0][0]
         assert len(call_2_cmd) == 5
-        assert call_2_cmd[1:4] == ["--model", "gemini-3.8-flash-high", "-p"]
+        assert call_2_cmd[1:4] == ["--model", "gemini-4-neon-high", "-p"]
         assert "slice-booking.md" in call_2_cmd[-1]
 
         # Check persisted report
         report_file = repo_dir / ".edge" / "specs" / "slice-booking-critique.md"
         assert report_file.is_file()
         content = report_file.read_text(encoding="utf-8")
-        assert "- **Model:** gemini-3.8-flash-high" in content
+        assert "- **Model:** gemini-4-neon-high" in content
         assert "- **Fallback Triggered:** True" in content
         assert "Handle booking timeout explicitly." in content
 
@@ -140,7 +149,7 @@ def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
 def test_primary_empty_stdout_triggers_fallback(tmp_path: Path):
     """
     Test 3: Primary returns returncode=0 with empty stdout ''.
-    Triggers fallback to gemini-3.8-flash-high and succeeds.
+    Triggers fallback to gemini-4-neon-high and succeeds.
     """
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
@@ -158,6 +167,7 @@ def test_primary_empty_stdout_triggers_fallback(tmp_path: Path):
         result = run_spec_critique(repo_dir, "slice-empty.md")
 
         assert result.success is True
+        assert result.model_used == "gemini-4-neon-high"
         assert result.model_used == FALLBACK_CRITIC_MODEL
         assert result.fallback_triggered is True
         assert mock_run.call_count == 2

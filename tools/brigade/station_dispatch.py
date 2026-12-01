@@ -68,10 +68,10 @@ def resolve_default_station_model(
     try:
         from tools.brigade.tier import PRO_STATION_MODELS, ULTRA_STATION_MODELS
         models = ULTRA_STATION_MODELS if eff_tier == "ultra" else PRO_STATION_MODELS
-        default_model = "gemini-4-hydrogen-high" if eff_tier == "ultra" else "flash"
+        default_model = "gemini-4-hydrogen-high" if eff_tier == "ultra" else "gemini-4-hydrogen-medium"
         return models.get(role_slug, default_model)
     except ImportError:
-        return "gemini-4-hydrogen-high" if eff_tier == "ultra" else "flash"
+        return "gemini-4-hydrogen-high" if eff_tier == "ultra" else "gemini-4-hydrogen-medium"
 
 
 def build_swarm_dispatch_directive(

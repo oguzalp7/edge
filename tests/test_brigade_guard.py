@@ -2211,7 +2211,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         })
         self.assertEqual(res_ex.get("decision"), "allow")
         self.assertIn("overwrite", res_ex)
-        self.assertEqual(res_ex["overwrite"].get("model"), "gemini-4-hydrogen-high")
+        self.assertEqual(res_ex["overwrite"].get("model"), "gemini-4-neon-high")
         self.assertEqual(res_ex["overwrite"].get("fork"), "spec_writer")
 
         # Effort override applies suffix via apply_effort_to_model

@@ -7,7 +7,7 @@
       "transport": "swarm",
       "stations": {
         "spec_writer": {
-          "model": "gemini-4-hydrogen-high",
+          "model": "gemini-4-neon-high",
           "effort": "high",
           "fork": null
         },
@@ -22,7 +22,7 @@
           "fork": null
         },
         "seam_architect": {
-          "model": "gemini-4-hydrogen-xhigh",
+          "model": "gemini-4-neon-xhigh",
           "effort": "xhigh",
           "fork": null
         },
@@ -37,7 +37,7 @@
           "fork": null
         },
         "examiner": {
-          "model": "gemini-4-hydrogen-high",
+          "model": "gemini-4-neon-high",
           "effort": "high",
           "fork": "spec_writer"
         },
@@ -53,43 +53,43 @@
       "transport": "invoke_subagent",
       "stations": {
         "spec_writer": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-neon-medium",
+          "effort": "medium",
           "fork": null
         },
         "researcher": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-hydrogen-medium",
+          "effort": "medium",
           "fork": null
         },
         "spec_critic": {
-          "model": "gemini-3.8-flash-high",
+          "model": "gemini-4-neon-high",
           "effort": "high",
           "fork": null
         },
         "seam_architect": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-neon-high",
+          "effort": "high",
           "fork": null
         },
         "coder": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-hydrogen-medium",
+          "effort": "medium",
           "fork": null
         },
         "surgeon": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-hydrogen-medium",
+          "effort": "medium",
           "fork": null
         },
         "examiner": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-neon-medium",
+          "effort": "medium",
           "fork": "spec_writer"
         },
         "qa_engineer": {
-          "model": "flash",
-          "effort": null,
+          "model": "gemini-4-hydrogen-medium",
+          "effort": "medium",
           "fork": null
         }
       }

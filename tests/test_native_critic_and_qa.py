@@ -50,22 +50,45 @@ def test_resolve_subagent_model_mapping_and_pro_ssot_preserved() -> None:
     assert callable(resolve_fn), "tools.brigade.tier_ssot must define resolve_subagent_model"
     assert getattr(tier_mod, "resolve_subagent_model", None) is resolve_fn
 
+    # 1. Exact native enums preserved; empty/whitespace defaults to "flash"
     valid_enum = {"inherit", "flash", "flash_lite", "pro"}
     for direct in valid_enum:
         assert resolve_fn(direct) == direct
-
-    assert resolve_fn("claude-opus-5-5-high") == "pro"
-    assert resolve_fn("gemini-4-hydrogen-xhigh") == "pro"
-    assert resolve_fn("gemini-4-hydrogen-high") == "pro"
-    assert resolve_fn("gemini-3.8-flash-high") == "flash"
-    assert resolve_fn("gemini-2.5-flash-lite") == "flash_lite"
-    assert resolve_fn("unknown-model-x") == "flash"
     assert resolve_fn("") == "flash"
+    assert resolve_fn("   ") == "flash"
 
-    # Existing Pro SSOT contract MUST stay untouched (test_tier_switch & test_brigade)
-    assert tier_models.PRO_STATION_MODELS["spec_critic"] == "gemini-3.8-flash-high"
+    # 2. "lite" -> "flash_lite" (checked before "flash" and "hydrogen")
+    assert resolve_fn("gemini-2.5-flash-lite") == "flash_lite"
+    assert resolve_fn("gemini-4-hydrogen-lite") == "flash_lite"
+
+    # 3. "flash" -> "flash"
+    assert resolve_fn("gemini-3.8-flash-high") == "flash"
+
+    # 4. "hydrogen" -> "flash" (MUST be checked BEFORE "high" / "xhigh"!)
+    assert resolve_fn("gemini-4-hydrogen-high") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-xhigh") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-medium") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-low") == "flash"
+
+    # 5. "neon" | "opus" | "sonnet" | "xhigh" | "high" | "pro" -> "pro"
+    assert resolve_fn("gemini-4-neon-low") == "pro"
+    assert resolve_fn("gemini-4-neon-medium") == "pro"
+    assert resolve_fn("gemini-4-neon-high") == "pro"
+    assert resolve_fn("gemini-4-neon-xhigh") == "pro"
+    assert resolve_fn("claude-opus-5-5-high") == "pro"
+    assert resolve_fn("claude-sonnet-5-5-medium") == "pro"
+    assert resolve_fn("gemini-4-carbon-high") == "pro"
+
+    # 6. Default fallback -> "flash"
+    assert resolve_fn("gemini-4-carbon-medium") == "flash"
+    assert resolve_fn("unknown-model-x") == "flash"
+
+    # Slice 1 (#9): Pro SSOT uses Neon/Hydrogen matrix (zero retired gemini-3.8-flash)
+    assert tier_models.PRO_STATION_MODELS["spec_critic"] == "gemini-4-neon-high"
+    assert tier_models.PRO_STATION_MODELS["coder"] == "gemini-4-hydrogen-medium"
     ssot_json = json.loads((REPO_ROOT / "tools" / "brigade" / "station_models.json").read_text(encoding="utf-8"))
-    assert ssot_json["tiers"]["pro"]["stations"]["spec_critic"]["model"] == "gemini-3.8-flash-high"
+    assert ssot_json["tiers"]["pro"]["stations"]["spec_critic"]["model"] == "gemini-4-neon-high"
+    assert ssot_json["tiers"]["pro"]["stations"]["coder"]["model"] == "gemini-4-hydrogen-medium"
 
 
 def test_station_selector_normalizes_missing_or_non_enum_subagent_model(

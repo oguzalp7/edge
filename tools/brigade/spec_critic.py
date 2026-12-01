@@ -2,7 +2,7 @@
 Cross-Provider Zero-Context Goldfish Spec Critic Engine.
 Executes an isolated, single-shot advisory critique of slice specifications
 using high-reasoning primary frontier models (claude-opus-5-5-high)
-with automatic fallback to flash models (gemini-3.8-flash-high).
+with automatic fallback to Neon models (gemini-4-neon-high).
 """
 
 from dataclasses import asdict, dataclass, fields
@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 from tools.common import normalize_target_path, run_command
 
 PRIMARY_CRITIC_MODEL: str = "claude-opus-5-5-high"
-FALLBACK_CRITIC_MODEL: str = "gemini-3.8-flash-high"
+FALLBACK_CRITIC_MODEL: str = "gemini-4-neon-high"
 
 DEFAULT_PERSONA_RUBRIC: str = """# 🐟 Persona: Spec Critic (Goldfish Critic)
 

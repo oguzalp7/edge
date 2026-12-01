@@ -7639,14 +7639,14 @@ class TestEvidenceFirstReviewAndShipBridge(unittest.TestCase):
         self.assertIsNotNone(resolve_fn, "tools.brigade.stations must define resolve_default_station_model")
         self.assertIsNotNone(directive_fn, "tools.brigade.stations must define build_swarm_dispatch_directive")
 
-        self.assertEqual(resolve_fn("seam_architect", tier="ultra"), "gemini-4-hydrogen-xhigh")
-        self.assertEqual(resolve_fn("coder", tier="pro"), "flash")
-        self.assertEqual(resolve_fn("spec_critic", tier="pro"), "gemini-3.8-flash-high")
+        self.assertEqual(resolve_fn("seam_architect", tier="ultra"), "gemini-4-neon-xhigh")
+        self.assertEqual(resolve_fn("coder", tier="pro"), "gemini-4-hydrogen-medium")
+        self.assertEqual(resolve_fn("spec_critic", tier="pro"), "gemini-4-neon-high")
 
         examiner_dir = directive_fn("examiner", "Audit PR")
         self.assertEqual(examiner_dir.get("action"), "add")
         self.assertEqual(examiner_dir.get("name"), "examiner")
-        self.assertEqual(examiner_dir.get("model"), "gemini-4-hydrogen-high")
+        self.assertEqual(examiner_dir.get("model"), "gemini-4-neon-high")
         self.assertEqual(examiner_dir.get("brief"), "Audit PR")
         self.assertEqual(examiner_dir.get("fork"), "spec_writer")
 
