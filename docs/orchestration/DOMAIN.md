@@ -1,7 +1,7 @@
 # Domain: orchestration
 
 - **Owner / DRI:** @edge-orchestration
-- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`
+- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`, `p2p-swarm-relay`
 
 ## Living Invariants
 - **[INV-ORCH-HOOK-LATENCY]** Orchestrator guards execute deterministically without model calls and block direct orchestrator source or test edits.

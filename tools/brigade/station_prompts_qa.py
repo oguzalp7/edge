@@ -32,8 +32,8 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
      `python tools/brigade/cli.py qa-inspect "<query>" . --issue "<desc>" --category <category> --frontier`
    - Write `.edge/qa/proofs/{eff_slug}.json` adhering to ProofVerifier schema:
      `visited_urls`, `user_actions_executed`, `persistence_verified: true`, `console_clean: true`, `screenshot_paths`, `host_facts_verified: true`, `db_crosscheck: {{...}}`.
-   - Run `python tools/brigade/cli.py advance .` to transition to `REVIEW` (`EXAMINER`).
-   - If critical bugs exist, record a CRITICAL review finding (`--axis qa`) to automatically route to `POLISH`."""
+   - Run `python tools/brigade/cli.py advance .` (or `brigade advance <repo>`) to transition to `REVIEW`, then execute the printed `SWARM_RELAY` `post_message(text="@coordinator ...")` directive so Coordinator spawns a fresh Goldfish `EXAMINER`.
+   - If critical bugs exist, record a CRITICAL review finding (`--axis qa`), run `brigade advance <repo>`, and execute the printed `SWARM_RELAY` `post_message` directive to route to `POLISH`."""
 
 
 def build_qa_prompt(

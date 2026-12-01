@@ -64,7 +64,7 @@ Instead of spawning disposable generalist agents that try to do everything and e
    - **Constraint:** Condenses user story into 3-4 plain English sentences. Enforces Pocock/Dexter Horthy vertical slice completeness (DB -> Core -> API -> UI). **Visual Approval Gate (`lavish-axi`):** If UI is touched, MUST author interactive HTML in `.lavish/<feature>.html` and obtain user approval via `brigade prototype` (`lavish-axi` -> `npx --yes lavish-axi` -> HTML `file://` artifact + `ask_question` fallback) before coding.
 2. **SPEC_CRITIC (`spec_critic`)**:
    - **Role:** Cross-provider zero-context specification critic & anti-debt auditor.
-   - **Execution:** Runs via `brigade critique-spec <repo> --spec <path> [--native]` (or automatic fallback when `agy` CLI is absent): dispatches as native `native_swarm` (`claude-opus-5-5-high`) in Ultra or `invoke_subagent` (`Model: "pro"`) in Pro, or runs `agy` CLI (`claude-opus-5-5-high` -> `gemini-3.8-flash-high`) and writes `.edge/specs/<stem>-critique.md`.
+   - **Execution:** Runs via `brigade critique-spec <repo> --spec <path> [--native]` (or automatic fallback when `agy` CLI is absent): dispatches as unified `native_swarm` (`claude-opus-5-5-high` in Ultra, `gemini-4-neon-high` in Pro), or runs `agy` CLI (`claude-opus-5-5-high` -> `gemini-4-neon-high`) and writes `.edge/specs/<stem>-critique.md`.
    - **Constraint:** Advisory gate (< 400 words plain English); surfaces reusable utilities and unstated edge cases without hard-locking FSM.
 3. **RESEARCHER (`researcher`)**:
    - **Role:** Deep codebase exploration, AST tracing, external documentation verification, and root cause analysis.
@@ -86,19 +86,21 @@ Instead of spawning disposable generalist agents that try to do everything and e
    - **Protocol:** Receives translated user scenarios mapped to project ubiquitous domain vocabulary by the Orchestrator. E2E QA runs primary via Antigravity's built-in `browser` subagent (`TypeName: "browser"`, `Model: "flash"`); visual parity & Fiber eval use `chrome-devtools-axi` -> `chrome-devtools-mcp` -> `browser` fallback. Stages Lavish references to `<Artifact Directory>/browser_sandbox/references/`. Enforces state persistence via DOM reload and backend DB/state cross-checks (`run_command`). Synthesizes `ProofVerifier`-compliant Behavioral Proof Receipt (`.edge/qa/proofs/<slug>.json` with unique-SHA-256 screenshots, non-auth URLs, `host_facts_verified: true`, and `db_crosscheck`) before advancing to `REVIEW` (`EXAMINER`).
    - **Constraint:** Strictly zero production code mutation (`<source_roots>`, e.g., `src/**`, `app/**`, `lib/**`, `db/**`). Documents defects with reproduction steps, network payloads, console errors, and screenshots. Parks non-blocking UX issues via `qa-inspect --frontier` into `tools/tracker` (`type:frontier`, `track:ui`; `frontier-axi` soft-deprecated).
 
-### Station Memory Models: Elephant vs. Goldfish
+### Station Memory Models, P2P Swarm Relay & CLI Ownership
 * 🐘 **Persistent Elephant Stations (`PERSISTENT_ELEPHANT_ROLES`):**  
   `SPEC_WRITER`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER`.  
-  Retain domain context and are reused via `send_message` while in the **GREEN zone** (`< 45k` tokens, `GREEN_HEAT_THRESHOLD = 45,000`).
+  Retain domain context and are reused via `post_message(text="@{handle} ...")` while in the **GREEN zone** (`< 45k` tokens, `GREEN_HEAT_THRESHOLD = 45,000`); `swarm_guard.py` recovers stale records after `SWARM_STALE_TTL_SECONDS = 3600` (`STALE`).
 * 🐟 **Ephemeral Goldfish Stations (`EPHEMERAL_GOLDFISH_ROLES`):**  
   `EXAMINER` and `SPEC_CRITIC`.  
-  Spawned fresh with zero conversational history (`invoke_subagent`) on every review pass to eliminate confirmation bias; `orchestrator_guard.py` permits fresh spawns even in GREEN heat and marks prior instances `ROTATED`.
+  Spawned fresh with zero conversational history (`swarm(action="add")`) on every review pass to eliminate confirmation bias; `orchestrator_guard.py` permits fresh spawns even in GREEN heat and marks prior instances `ROTATED`.
 * 🧬 **Strategic Domain Context Forking (`fork` Cherry-Picking):**
   - **`EXAMINER`:** Fork from `spec_writer` (`fork: "spec_writer"`) or `researcher` (`fork: "researcher"`) to inherit domain vocabulary and specification contracts while remaining 100% unbiased toward implementation diffs. NEVER fork from `coder` or `surgeon`.
   - **`SPEC_WRITER`:** N-Spec / variant cloning.
   - **`RESEARCHER`:** Multi-hypothesis / warm handoff for deep investigations.
-* ⚡ **Configurable Station Model (`model: str = "flash"` SSOT):**  
-  Stations default to `model: "flash"` across registration, FSM storage (`.edge/brigade.json`), and prompt dispatch. Explicit model pinning is supported via `brigade register --model <model>`.
+* ⚡ **Neon/Hydrogen SSOT & Live Tier Sync (`tools/brigade/station_models.json`):**  
+  Both `pro` and `ultra` tiers execute on unified `swarm` transport with live SSOT sync (`edge_tier.json` stores `{tier, branch, overrides, updated_at}` only).
+* 🔁 **Deterministic Mid-Chain P2P Swarm Relay & Role-Scoped CLI Guard (`cli_guard.py`):**  
+  Mid-chain stations run `brigade advance` and execute the printed `SWARM_RELAY` `post_message(text="@<next> ...")` directive (`REVIEW` routes to `@coordinator` for fresh Goldfish `EXAMINER`). `cli_guard.py` enforces role-scoped `brigade` CLI ownership across shell/python/wsl wrappers.
 * 🐝 **Swarm vs. Brigade Guidance:**  
   For comparing deterministic Brigade state machines with native horizontal swarms and lightweight guardrails, refer to [**`rules/playbooks/swarm-vs-brigade.md`**](file:///C:/Users/oguz_/.gemini/config/plugins/edge/rules/playbooks/swarm-vs-brigade.md).
 

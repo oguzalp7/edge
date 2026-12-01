@@ -5,6 +5,7 @@ import sys
 from typing import Any, Dict, Optional
 
 from tools.brigade.guard.afk_guard import _is_schema_target, apply_afk_guard, is_afk_session
+from tools.brigade.guard.cli_guard import _handle_brigade_cli_guard
 from tools.brigade.guard.no_mistakes import is_no_mistakes_invocation
 from tools.brigade.guard.role_detection import detect_session_role, get_target_file, normalize_role
 from tools.brigade.guard.station_selector import _handle_invoke_subagent_guard
@@ -59,39 +60,48 @@ def _check_orchestrator_read_guard(role: str, target_file: str) -> Optional[Dict
     return None
 
 
+def _facade_attr(facade: Any, name: str, default: Any) -> Any:
+    return getattr(facade, name, default) if facade else default
+
+
+def _dispatch_tool_specific_guard(
+    facade: Any, tool_name: str, args: Dict[str, Any], role: str, parent_cid: str
+) -> Optional[Dict[str, Any]]:
+    wsl_res = _facade_attr(facade, "_handle_run_command_wsl_guard", _handle_run_command_wsl_guard)(tool_name, args)
+    if wsl_res is not None:
+        return wsl_res
+    cli_res = _facade_attr(facade, "_handle_brigade_cli_guard", _handle_brigade_cli_guard)(tool_name, args, role)
+    if cli_res is not None:
+        return cli_res
+    if tool_name == "invoke_subagent":
+        return _facade_attr(facade, "_handle_invoke_subagent_guard", _handle_invoke_subagent_guard)(args, parent_cid)
+    if tool_name == "swarm":
+        return _facade_attr(facade, "_handle_swarm_guard", _handle_swarm_guard)(args, parent_cid) or {"decision": "allow"}
+    return None
+
+
+def _dispatch_file_guard(role: str, tool_name: str, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    target_file = get_target_file(args)
+    if tool_name in _MUTATION_TOOLS:
+        return _check_role_write_boundaries(role, target_file, args)
+    if tool_name in ("read_file", "view_file"):
+        return _check_orchestrator_read_guard(role, target_file)
+    return None
+
+
 def handle_pre_tool(payload: dict) -> dict:
     """Evaluate pre-tool lifecycle policies, preserving facade monkeypatch hooks."""
     facade = sys.modules.get("tools.brigade.orchestrator_guard")
-    nm_fn = getattr(facade, "is_no_mistakes_invocation", is_no_mistakes_invocation) if facade else is_no_mistakes_invocation
-    if nm_fn(payload)[0]:
+    if _facade_attr(facade, "is_no_mistakes_invocation", is_no_mistakes_invocation)(payload)[0]:
         return {"decision": "allow", "reason": "NO_MISTAKES_HEADLESS_EXEMPTION"}
-    afk_fn = getattr(facade, "is_afk_session", is_afk_session) if facade else is_afk_session
-    is_afk, afk_mode = afk_fn(payload)
+    is_afk, afk_mode = _facade_attr(facade, "is_afk_session", is_afk_session)(payload)
     if is_afk:
-        apply_fn = getattr(facade, "apply_afk_guard", apply_afk_guard) if facade else apply_afk_guard
-        return apply_fn(payload, afk_mode) or {"decision": "allow"}
+        return _facade_attr(facade, "apply_afk_guard", apply_afk_guard)(payload, afk_mode) or {"decision": "allow"}
     tool_call = payload.get("toolCall", {})
     tool_name, args = tool_call.get("name", ""), tool_call.get("args", {})
-    role_fn = getattr(facade, "detect_session_role", detect_session_role) if facade else detect_session_role
-    role, _ = role_fn(payload)
+    role, _ = _facade_attr(facade, "detect_session_role", detect_session_role)(payload)
     parent_cid = payload.get("conversationId", "")
-    wsl_fn = getattr(facade, "_handle_run_command_wsl_guard", _handle_run_command_wsl_guard) if facade else _handle_run_command_wsl_guard
-    wsl_res = wsl_fn(tool_name, args)
-    if wsl_res is not None:
-        return wsl_res
-    if tool_name == "invoke_subagent":
-        sub_fn = getattr(facade, "_handle_invoke_subagent_guard", _handle_invoke_subagent_guard) if facade else _handle_invoke_subagent_guard
-        return sub_fn(args, parent_cid)
-    if tool_name == "swarm":
-        sw_fn = getattr(facade, "_handle_swarm_guard", _handle_swarm_guard) if facade else _handle_swarm_guard
-        return sw_fn(args, parent_cid) or {"decision": "allow"}
-    target_file = get_target_file(args)
-    if tool_name in _MUTATION_TOOLS:
-        res = _check_role_write_boundaries(role, target_file, args)
-        if res is not None:
-            return res
-    if tool_name in ("read_file", "view_file"):
-        res = _check_orchestrator_read_guard(role, target_file)
-        if res is not None:
-            return res
-    return {"decision": "allow"}
+    specific = _dispatch_tool_specific_guard(facade, tool_name, args, role, parent_cid)
+    if specific is not None:
+        return specific
+    return _dispatch_file_guard(role, tool_name, args) or {"decision": "allow"}

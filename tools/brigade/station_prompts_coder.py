@@ -35,7 +35,7 @@ CONSTRAINTS (STRICT):
 3. Clean Implementation: Write production code in `src/` conforming strictly to the declared seam interfaces.
 4. Hermetic Verification: Run `{red_test_cmd}`. Passes with EXIT CODE 0.
 5. Zero Leakage: Follow `coding_standards.md` (no raw leaks, explicit error handling, transaction safety).
-6. Output: Report the test passing output and git diff summary.
+6. Output & Swarm Relay: Commit production changes, run `brigade advance <repo>`, and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station).
 
 ---
 
@@ -82,7 +82,7 @@ CONSTRAINTS & INSTRUCTIONS (STRICT):
 4. Hermetic Verification: Run `{ticket.test_seam_command}`. Passes with EXIT CODE 0.
 5. Commit: Stage modified production files and commit:
    `git commit -am "fix({ticket.domain}): polish review findings ({ticket.ticket_id})"`
-6. Output: Report the test passing output and git diff summary.
+6. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station).
 
 ---
 

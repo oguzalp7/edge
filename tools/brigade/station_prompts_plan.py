@@ -88,7 +88,7 @@ DIRECTIVES:
    - Author hermetic tests in `tests/` covering the acceptance criteria.
    - Run the test suite: verify that the newly written tests FAIL cleanly (RED baseline).
    - If the tests pass before any implementation code is written, the test is invalid!
-4. Hand-off: Commit the red tests and interface declarations. The Coder worker will implement the code to turn them green.
+4. Hand-off: Commit the red tests and interface declarations, run `brigade advance <repo>` to advance to `SURGERY`, and execute the printed `SWARM_RELAY` `post_message(text="@coder ...")` directive (never guess the next station).
 
 ---
 

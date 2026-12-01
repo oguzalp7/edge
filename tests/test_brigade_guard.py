@@ -2634,6 +2634,35 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         self.assertEqual(res_fresh.get("decision"), "deny")
         self.assertIn("@qa_engineer", res_fresh.get("reason", ""))
 
+    # ------------------------------------------------------------------
+    # Slice 3 (#11): Role-Scoped Brigade CLI Ownership Guard Integration
+    # ------------------------------------------------------------------
+
+    def test_role_scoped_brigade_cli_guard_integration(self):
+        """handle_pre_tool enforces role-scoped brigade CLI ownership on run_command."""
+        cases = [
+            ("CODER", "brigade advance .", "allow"),
+            ("CODER", "brigade finish-slice .", "deny"),
+            ("CODER", 'git commit -m "docs: brigade finish-slice"', "allow"),
+            ("EXAMINER", "brigade seal-review . --verdict PASS --summary ok", "allow"),
+            ("EXAMINER", "brigade finish-slice .", "deny"),
+            ("RESEARCHER", "brigade advance .", "deny"),
+            ("RESEARCHER", "brigade status .", "allow"),
+            ("ORCHESTRATOR", "brigade finish-slice .", "allow"),
+            ("UNKNOWN", "brigade finish-slice .", "allow"),
+        ]
+        for role, cmd, expected in cases:
+            with patch.object(guard, "detect_session_role", return_value=(role, "test")):
+                res = guard.handle_pre_tool({
+                    "conversationId": f"cli-{role.lower()}",
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                })
+            self.assertEqual(
+                res.get("decision"),
+                expected,
+                f"Expected {expected} for role={role} cmd={cmd!r}, got {res}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2243,35 +2243,182 @@ class TestBrigadeSlice3AutonomousKitchenRelay(unittest.TestCase):
         )
         self.fsm.state.active_ticket = ticket
 
-        # 1. RED_TEST -> seam_architect (conv-sa)
+        # 1. RED_TEST -> seam_architect (conv-sa), swarm_mention="@seam_architect"
         h_red = self.fsm.get_next_station_handoff(CycleState.RED_TEST)
         self.assertEqual(h_red["target_role"], "seam_architect")
         self.assertEqual(h_red["recipient_cid"], "conv-sa")
+        self.assertEqual(h_red.get("transport"), "swarm")
+        self.assertEqual(h_red.get("swarm_mention"), "@seam_architect")
+        self.assertIn("post_message", h_red.get("swarm_action", ""))
+        self.assertIn("@seam_architect", h_red.get("swarm_action", ""))
 
-        # 2. SURGERY (feature track) -> coder (conv-cd)
+        # 2. SURGERY (feature track) -> coder (conv-cd), swarm_mention="@coder"
         h_surg = self.fsm.get_next_station_handoff(CycleState.SURGERY)
         self.assertEqual(h_surg["target_role"], "coder")
         self.assertEqual(h_surg["recipient_cid"], "conv-cd")
+        self.assertEqual(h_surg.get("swarm_mention"), "@coder")
 
-        # 3. REVIEW -> examiner (conv-ex)
+        # 3. REVIEW -> target_role="examiner" preserved, swarm_mention="@coordinator" (fresh Goldfish fork)
         h_rev = self.fsm.get_next_station_handoff(CycleState.REVIEW)
         self.assertEqual(h_rev["target_role"], "examiner")
         self.assertEqual(h_rev["recipient_cid"], "conv-ex")
+        self.assertEqual(h_rev.get("swarm_mention"), "@coordinator")
+        self.assertIn("post_message", h_rev.get("swarm_action", ""))
+        self.assertIn("@coordinator", h_rev.get("swarm_action", ""))
 
-        # 4. POLISH (feature track) -> coder (conv-cd)
+        # 4. POLISH (feature track) -> coder (conv-cd), swarm_mention="@coder"
         h_pol = self.fsm.get_next_station_handoff(CycleState.POLISH)
         self.assertEqual(h_pol["target_role"], "coder")
         self.assertEqual(h_pol["recipient_cid"], "conv-cd")
+        self.assertEqual(h_pol.get("swarm_mention"), "@coder")
 
-        # 5. QA -> qa_engineer (conv-qa)
+        # 5. QA -> qa_engineer (conv-qa), swarm_mention="@qa_engineer"
         h_qa = self.fsm.get_next_station_handoff(CycleState.QA)
         self.assertEqual(h_qa["target_role"], "qa_engineer")
         self.assertEqual(h_qa["recipient_cid"], "conv-qa")
+        self.assertEqual(h_qa.get("swarm_mention"), "@qa_engineer")
 
-        # 6. STAGING -> orchestrator ([READY_FOR_STAGING])
+        # 6. STAGING -> orchestrator ([READY_FOR_STAGING]), swarm_mention="@coordinator"
         h_stage = self.fsm.get_next_station_handoff(CycleState.STAGING)
         self.assertEqual(h_stage["target_role"], "orchestrator")
         self.assertIn("[READY_FOR_STAGING]", h_stage["instruction"])
+        self.assertEqual(h_stage.get("swarm_mention"), "@coordinator")
+
+    def test_handoff_swarm_relay_complete_cycle_matrix_and_banner(self):
+        """Slice 3 (#11): Deterministic swarm_mention + SWARM_RELAY banner across every CycleState & track."""
+        import contextlib
+        import io
+        from tools.brigade.cli_ops.lifecycle_cmds import _print_handoff_banner
+
+        def _make_ticket(track: str) -> Ticket:
+            return Ticket(
+                ticket_id=f"TICK-{track.upper()}",
+                track=track,
+                domain="relay",
+                rule_id="RULE-RELAY",
+                severity="NORMAL",
+                target_file="src/relay.ts",
+                line_number=1,
+                fingerprint=f"fp-{track}",
+                description="Relay slice",
+                suggested_fix="Fix",
+                branch_name=f"feat/{track}",
+                test_seam_command="pytest -q",
+            )
+
+        # 1. Feature & bug tracks -> @coder for SURGERY|VERIFY|POLISH
+        for feat_track in ("feature", "bug"):
+            self.fsm.state.active_ticket = _make_ticket(feat_track)
+            expected_feat = {
+                CycleState.RED_TEST: "@seam_architect",
+                CycleState.SURGERY: "@coder",
+                CycleState.VERIFY: "@coder",
+                CycleState.POLISH: "@coder",
+                CycleState.QA: "@qa_engineer",
+                CycleState.REVIEW: "@coordinator",
+                CycleState.GATE: "@coordinator",
+                CycleState.STAGING: "@coordinator",
+                CycleState.COMPLETED: "@coordinator",
+                CycleState.BLOCKED: "@coordinator",
+                CycleState.PAUSED: "@coordinator",
+                CycleState.IDLE: "@coordinator",
+            }
+            for st, exp_mention in expected_feat.items():
+                h = self.fsm.get_next_station_handoff(st)
+                self.assertEqual(h.get("transport"), "swarm", f"{feat_track}/{st.value} must have transport='swarm'")
+                self.assertEqual(h.get("swarm_mention"), exp_mention, f"{feat_track}/{st.value} mention mismatch")
+                self.assertIn("post_message", h.get("swarm_action", ""), f"{feat_track}/{st.value} missing post_message")
+                self.assertIn(exp_mention, h.get("swarm_action", ""), f"{feat_track}/{st.value} missing {exp_mention}")
+            self.assertEqual(self.fsm.get_next_station_handoff(CycleState.REVIEW)["target_role"], "examiner")
+
+        # 2. Core & UI refactor tracks -> @surgeon for SURGERY|VERIFY|POLISH
+        for ref_track in ("core", "ui"):
+            self.fsm.state.active_ticket = _make_ticket(ref_track)
+            for st in (CycleState.SURGERY, CycleState.VERIFY, CycleState.POLISH):
+                h = self.fsm.get_next_station_handoff(st)
+                self.assertEqual(h["target_role"], "surgeon")
+                self.assertEqual(h.get("swarm_mention"), "@surgeon")
+                self.assertIn("@surgeon", h.get("swarm_action", ""))
+
+        # 3. _print_handoff_banner prints SWARM_RELAY + post_message even when station has no registered CID
+        self.fsm.state.active_ticket = _make_ticket("feature")
+        self.fsm.state.stations.clear()
+        h_unreg = self.fsm.get_next_station_handoff(CycleState.SURGERY)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            _print_handoff_banner(h_unreg)
+        banner_surg = buf.getvalue()
+        self.assertIn("SWARM_RELAY", banner_surg)
+        self.assertIn("post_message", banner_surg)
+        self.assertIn("@coder", banner_surg)
+
+        # 4. REVIEW banner routes to @coordinator (NOT @examiner) for fresh Goldfish fork
+        h_rev = self.fsm.get_next_station_handoff(CycleState.REVIEW)
+        buf_rev = io.StringIO()
+        with contextlib.redirect_stdout(buf_rev):
+            _print_handoff_banner(h_rev)
+        banner_rev = buf_rev.getvalue()
+        self.assertIn("SWARM_RELAY", banner_rev)
+        self.assertIn("post_message", banner_rev)
+        self.assertIn("@coordinator", banner_rev)
+
+    def test_station_prompts_and_roster_embed_p2p_swarm_relay_directives(self):
+        """Slice 3 (#11): All mid-chain station prompts and kitchen roster embed brigade advance + SWARM_RELAY post_message."""
+        ticket = Ticket(
+            ticket_id="TICK-P2P-01",
+            track="feature",
+            domain="relay",
+            rule_id="RULE-P2P",
+            severity="NORMAL",
+            target_file="src/relay.ts",
+            line_number=1,
+            fingerprint="fp-p2p",
+            description="P2P relay",
+            suggested_fix="Relay",
+            branch_name="feat/p2p",
+            test_seam_command="pytest -q",
+        )
+        finding = ReviewFinding(
+            axis="standards",
+            severity="CRITICAL",
+            file_path="src/relay.ts",
+            rule="CC",
+            description="High complexity",
+            suggested_fix="Extract helper",
+            line_number=10,
+        )
+
+        prompts = {
+            "seam_architect": StationRegistry.build_seam_architect_prompt(ticket, "Spec summary"),
+            "coder": StationRegistry.build_coder_prompt(ticket, "pytest -q"),
+            "coder_polish": StationRegistry.build_coder_polish_prompt(ticket, [finding]),
+            "surgeon": StationRegistry.build_surgeon_prompt(ticket, "main"),
+            "surgeon_polish": StationRegistry.build_polish_prompt(ticket, [finding]),
+            "qa_engineer": StationRegistry.build_qa_prompt("Verify flow", ticket=ticket),
+            "examiner": StationRegistry.build_examiner_prompt(ticket, "main"),
+        }
+        for name, prompt_text in prompts.items():
+            self.assertIn("SWARM_RELAY", prompt_text, f"{name} prompt must reference SWARM_RELAY banner")
+            self.assertIn("post_message", prompt_text, f"{name} prompt must instruct Swarm post_message handoff")
+            self.assertTrue(
+                "brigade advance" in prompt_text or "cli.py advance" in prompt_text,
+                f"{name} prompt must instruct running brigade advance before handoff",
+            )
+
+        # Workers follow deterministic SWARM_RELAY output (QA routes REVIEW to @coordinator for fresh Goldfish EXAMINER)
+        self.assertIn("@coordinator", prompts["qa_engineer"])
+        self.assertIn("seal-review", prompts["examiner"])
+
+        # Kitchen roster reflects unified Swarm + SWARM_RELAY + @coordinator (no stale Subagent Mode / @examiner)
+        roster_text = StationRegistry.format_kitchen_roster({
+            "coder": Station(role="coder", conversation_id="cid-1", name="Coder Station", status="IDLE"),
+        })
+        self.assertIn("SWARM_RELAY", roster_text)
+        self.assertIn("brigade advance", roster_text)
+        self.assertIn("post_message", roster_text)
+        self.assertIn("@coordinator", roster_text)
+        self.assertNotIn("Subagent Mode (Pro)", roster_text)
+        self.assertNotIn("wake via `@examiner`", roster_text)
 
     def test_cli_ticket_prompt_and_cmd_prompt_inject_kitchen_roster(self):
         import io
@@ -2355,6 +2502,9 @@ class TestBrigadeSlice3AutonomousKitchenRelay(unittest.TestCase):
             self.assertEqual(ret, 0)
             output = buf.getvalue()
             self.assertIn("NEXT STATION HANDOFF", output)
+            self.assertIn("SWARM_RELAY", output)
+            self.assertIn("post_message", output)
+            self.assertIn("@coder", output)
             self.assertIn("coder", output)
             self.assertIn("conv-coder-relay", output)
 
@@ -7669,9 +7819,9 @@ class TestEvidenceFirstReviewAndShipBridge(unittest.TestCase):
         roster_text = StationRegistry.format_kitchen_roster({
             "coder": Station(role="coder", conversation_id="cid-1", name="Coder Station", status="IDLE"),
         })
-        self.assertIn("send_message", roster_text)
+        self.assertIn("SWARM_RELAY", roster_text)
         self.assertIn("post_message", roster_text)
-        self.assertIn("@<role>", roster_text)
+        self.assertIn("@coordinator", roster_text)
 
     def test_security_audit_zero_self_match_on_security_audit_py(self):
         sec_mod = importlib.import_module("tools.brigade.security_audit")
