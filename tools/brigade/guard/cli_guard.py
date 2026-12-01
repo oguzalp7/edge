@@ -7,8 +7,10 @@ from tools.brigade.guard.role_detection import normalize_role
 
 _BRIGADE_BINS = frozenset({"brigade", "brigade.cmd", "brigade.exe", "brigade.bat"})
 _SHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "bash.exe", "sh.exe"})
-_WSL_VALUE_FLAGS = frozenset({"-d", "--distribution", "--cd", "-u", "--user", "--exec", "-e", "--shell-type"})
+_WSL_VALUE_FLAGS = frozenset({"-d", "--distribution", "--cd", "-u", "--user", "--shell-type"})
+_WSL_STOP_FLAGS = frozenset({"--", "-e", "--exec"})
 _UV_VALUE_FLAGS = frozenset({"--with", "--python", "--directory", "--project", "--from", "--index-url"})
+_UV_STOP_FLAGS = frozenset({"--"})
 
 _EXAMINER_ALLOWED = frozenset({
     "seal-review", "add-finding", "clear-findings", "status", "ticket", "advance", "graph", "stations", "help",
@@ -122,11 +124,16 @@ def _strip_env_prefixes(tokens: List[str]) -> List[str]:
     return tokens[idx:]
 
 
-def _skip_wrapper_flags(tokens: List[str], start: int, value_flags: FrozenSet[str]) -> int:
+def _skip_wrapper_flags(
+    tokens: List[str],
+    start: int,
+    value_flags: FrozenSet[str],
+    stop_flags: FrozenSet[str] = _UV_STOP_FLAGS,
+) -> int:
     idx = start
     while idx < len(tokens):
         tok = tokens[idx]
-        if tok == "--":
+        if tok in stop_flags:
             return idx + 1
         if tok in value_flags:
             idx += 2
@@ -146,10 +153,10 @@ def _unwrap_command_wrappers(tokens: List[str]) -> List[str]:
             break
         exe = _basename_lower(cur[0])
         if exe in ("wsl", "wsl.exe"):
-            cur = cur[_skip_wrapper_flags(cur, 1, _WSL_VALUE_FLAGS):]
+            cur = cur[_skip_wrapper_flags(cur, 1, _WSL_VALUE_FLAGS, _WSL_STOP_FLAGS):]
             continue
         if exe in ("uv", "uv.exe") and len(cur) > 1 and cur[1] == "run":
-            cur = cur[_skip_wrapper_flags(cur, 2, _UV_VALUE_FLAGS):]
+            cur = cur[_skip_wrapper_flags(cur, 2, _UV_VALUE_FLAGS, _UV_STOP_FLAGS):]
             continue
         break
     return cur
@@ -196,7 +203,7 @@ def _extract_python_brigade_subcmd(tokens: List[str]) -> Optional[str]:
 
 
 def _is_python_exe(exe: str) -> bool:
-    return exe in ("python", "python3", "python.exe", "python3.exe") or exe.startswith("python3.")
+    return exe in ("python", "python3", "py", "python.exe", "python3.exe", "py.exe") or exe.startswith("python3.")
 
 
 def _extract_brigade_subcommands(cmd: str, depth: int = 0) -> List[str]:

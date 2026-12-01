@@ -77,6 +77,9 @@ def test_cli_guard_module_and_facade_wiring_exist() -> None:
         "bash -lc 'python3 tools/brigade/cli.py abort .'",
         "sh -c 'brigade init .'",
         "wsl --cd /tmp/repo bash -lc 'brigade confirm-merge .'",
+        "wsl -e brigade finish-slice .",
+        "wsl --exec python3 tools/brigade/cli.py finish-slice .",
+        "py -3 tools/brigade/cli.py finish-slice .",
     ],
 )
 def test_cli_guard_unwraps_wrappers_for_forbidden_subcommands(wrapped_cmd: str) -> None:

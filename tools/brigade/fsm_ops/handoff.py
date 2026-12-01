@@ -88,7 +88,7 @@ class FsmHandoffMixin:
             CycleState.VERIFY: "Run characterization tests and compiler verification in worktree, then advance to GATE.",
             CycleState.GATE: "Run tools/gate.py (and diff_image.py on ui track) and advance to QA or REVIEW.",
             CycleState.QA: "Execute browser E2E verification, synthesize ProofVerifier receipt, and advance to REVIEW (EXAMINER).",
-            CycleState.REVIEW: "Conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review' before advancing to STAGING.",
+            CycleState.REVIEW: "Coordinator: spawn fresh Goldfish EXAMINER (fork=\"spec_writer\") to conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review' before advancing to STAGING.",
             CycleState.POLISH: "Remediate review findings in the isolated worktree and verify compiler clean before re-entering GATE.",
             CycleState.STAGING: f"[READY_FOR_STAGING] Ticket {tid} passed all verification gates. Fast-forward merge ready.",
             CycleState.BLOCKED: f"[ESCALATION] Ticket {tid} blocked at state {state_val}. Captain intervention required.",
