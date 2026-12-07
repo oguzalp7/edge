@@ -17,7 +17,7 @@ from tools.drift.spec_discovery import (
     _load_domain_contract,
 )
 
-DRIFT_MODEL: str = "gemini-3.8-flash-high"
+DRIFT_MODEL: str = "gemini-4-neon-medium"
 
 
 def get_head_sha(repo_path: Path, runner: Callable = run_command) -> str:

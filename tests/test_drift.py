@@ -359,6 +359,21 @@ tracked_paths:
         self.assertEqual(untracked_res.status, "UNTRACKED")
         self.assertFalse(untracked_res.llm_invoked)
 
+    def test_drift_model_is_live_neon_ssot_model(self):
+        """DRIFT_MODEL must not use retired gemini-3.8-* models and must match a live Neon SSOT model."""
+        self.assertFalse(DRIFT_MODEL.startswith("gemini-3.8-"))
+        station_models_path = root_dir / "tools" / "brigade" / "station_models.json"
+        station_data = json.loads(station_models_path.read_text(encoding="utf-8"))
+        default_tier = station_data.get("default_tier", "pro")
+        examiner_model = station_data["tiers"][default_tier]["stations"]["examiner"]["model"]
+        live_models = {
+            station["model"]
+            for tier in station_data["tiers"].values()
+            for station in tier["stations"].values()
+        }
+        self.assertIn(DRIFT_MODEL, live_models)
+        self.assertEqual(DRIFT_MODEL, examiner_model)
+
 
 class TestSpecDiscoveryAndArchiving(unittest.TestCase):
     def setUp(self):

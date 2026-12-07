@@ -96,7 +96,7 @@ tracked_paths: ["src/orders/**", "src/controllers/orders.ts"]
                               │                               │
                               ▼                               ▼
                      Advance baseline SHA          Invoke Read-Only Auditor
-                     [ CLEAN: 0 Tokens ]           (gemini-3.8-flash-high)
+                     [ CLEAN: 0 Tokens ]           (gemini-4-neon-medium)
                                                               │
                                               ┌───────────────┴───────────────┐
                                               │                               │
@@ -135,7 +135,7 @@ python tools/drift/cli.py check . --ontology-only
 python tools/drift/cli.py check .
 
 # Custom model specification
-python tools/drift/cli.py check . --model gemini-3.8-flash-high
+python tools/drift/cli.py check . --model gemini-4-neon-medium
 ```
 
 ### 3. Consolidate Domain Contract
