@@ -102,7 +102,7 @@ Instead of spawning disposable generalist agents that try to do everything and e
 * 🔁 **Deterministic Mid-Chain P2P Swarm Relay & Role-Scoped CLI Guard (`cli_guard.py`):**  
   Mid-chain stations run `brigade advance` and execute the printed `SWARM_RELAY` `post_message(text="@<next> ...")` directive (`REVIEW` routes to `@coordinator` for fresh Goldfish `EXAMINER`). `cli_guard.py` enforces role-scoped `brigade` CLI ownership across shell/python/wsl wrappers.
 * 🐝 **Swarm vs. Brigade Guidance:**  
-  For comparing deterministic Brigade state machines with native horizontal swarms and lightweight guardrails, refer to [**`rules/playbooks/swarm-vs-brigade.md`**](file:///C:/Users/oguz_/.gemini/config/plugins/edge/rules/playbooks/swarm-vs-brigade.md).
+  For comparing deterministic Brigade state machines with native horizontal swarms and lightweight guardrails, refer to [**`rules/playbooks/swarm-vs-brigade.md`**](../../rules/playbooks/swarm-vs-brigade.md).
 
 ---
 
