@@ -33,14 +33,18 @@ class StationRecord:
     registered_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     last_active_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     token_heat: TokenHeatRecord = field(default_factory=lambda: TokenHeatRecord(tokens=0, heat_zone="GREEN"))
+    swarm_name: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data: Dict[str, Any] = {
             "conversationId": self.conversation_id, "role": self.canonical_role or self.role,
             "canonicalRole": self.canonical_role, "parentConversationId": self.parent_conversation_id,
             "status": self.status, "model": self.model, "registeredAt": self.registered_at,
             "lastActiveAt": self.last_active_at, "tokenHeat": self.token_heat.to_dict(),
         }
+        if self.swarm_name:
+            data["swarmName"] = self.swarm_name
+        return data
 
 
 class StationStoreEnvelope(dict):

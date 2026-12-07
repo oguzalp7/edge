@@ -45,7 +45,7 @@ The Edge engineering engine supports two distinct multi-agent paradigms:
 | **Topology** | Deep, vertical, sequential dependencies (DB $\rightarrow$ Core $\rightarrow$ API $\rightarrow$ UI). | Wide, horizontal, independent files or parallel explorations. |
 | **Contract Stability** | Mutating contracts, new schemas, new API surfaces. | Fixed, behavior-preserving transformations across N files. |
 | **Quality Control** | Strict FSM state transitions (`RED_TEST` $\rightarrow$ `SURGERY` $\rightarrow$ `VERIFY` $\rightarrow$ `REVIEW` $\rightarrow$ `GATE`). | Parallel workers reporting to shared board; terminal gate verification on merge. |
-| **Workspace Mode** | Dedicated Treehouse isolated worktree (`/home/oguz/.treehouse/pool/slot-N`). | `workspace:"share"` for parallel branches or `workspace:"inherit"` for read-only workers. |
+| **Workspace Mode** | Dedicated isolated worktree (`treehouse` pool slot or native `~/.edge/worktrees/<repo>-<hash6>/<branch>`). | `workspace:"share"` for parallel branches or `workspace:"inherit"` for read-only workers. |
 | **Primary Use Cases** | Vertical Slice features, core architectural refactors, database schema expansions. | Sharded mass refactors (AST/regex updates across N files), competing A/B architectural spikes, multi-angle RCA. |
 
 ---
@@ -56,10 +56,10 @@ When native `/swarm` is chosen for horizontal tasks, the following three rules a
 
 1. **Daemon Ban (No `narrator`, No `monitor`):**  
    Autonomous swarms MUST NOT spawn standing daemons (`narrator` or `swarm_monitor`). Daemons continuously consume LLM tokens and quota without contributing to code artifacts. The coordinator inspects status via `swarm(action:"status")` on demand.
-2. **Quota Conservation Default (`model: "flash"`):**  
-   Every spawned worker must be explicitly pinned to `model: "flash"` in the `swarm add` directive unless the human captain explicitly mandates a higher tier (e.g. `claude-opus-5-5-high`).
-3. **Deterministic Gate on Landing:**  
-   Before any shared worktree or worker branch is merged into the base branch, `python3 tools/gate.py` must execute with exit code 0.
+2. **Active-Tier SSOT Model Preload & Anti-Graveyard Reuse:**  
+   Canonical Brigade stations preload Neon thinking / Hydrogen execution models from `tools/brigade/station_models.json` (plus per-tier `overrides` in `edge_tier.json`), reuse active GREEN elephants via `post_message`, and follow `brigade advance` `SWARM_RELAY` directives. Ad-hoc helper subagents default to `model: "flash"` unless a higher tier is required.
+3. **Role-Scoped CLI Guard & Deterministic Gate on Landing:**  
+   `cli_guard.py` restricts lifecycle mutations (`start-slice`, `finish-slice`, `abort`, `confirm-merge`, `triage`, `init`) to the Coordinator, and `python3 tools/gate.py` must pass with exit code 0 before landing.
 
 ---
 

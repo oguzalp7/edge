@@ -77,6 +77,7 @@ _LAZY_SUBMODULE_ATTRS = {
     "_handle_swarm_guard": "tools.brigade.guard.swarm_guard",
     "_resolve_swarm_ssot_preload": "tools.brigade.guard.swarm_guard",
     "_handle_swarm_post_tool": "tools.brigade.guard.swarm_guard",
+    "_handle_brigade_cli_guard": "tools.brigade.guard.cli_guard",
 }
 
 

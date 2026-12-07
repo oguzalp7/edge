@@ -50,22 +50,45 @@ def test_resolve_subagent_model_mapping_and_pro_ssot_preserved() -> None:
     assert callable(resolve_fn), "tools.brigade.tier_ssot must define resolve_subagent_model"
     assert getattr(tier_mod, "resolve_subagent_model", None) is resolve_fn
 
+    # 1. Exact native enums preserved; empty/whitespace defaults to "flash"
     valid_enum = {"inherit", "flash", "flash_lite", "pro"}
     for direct in valid_enum:
         assert resolve_fn(direct) == direct
-
-    assert resolve_fn("claude-opus-5-5-high") == "pro"
-    assert resolve_fn("gemini-4-hydrogen-xhigh") == "pro"
-    assert resolve_fn("gemini-4-hydrogen-high") == "pro"
-    assert resolve_fn("gemini-3.8-flash-high") == "flash"
-    assert resolve_fn("gemini-2.5-flash-lite") == "flash_lite"
-    assert resolve_fn("unknown-model-x") == "flash"
     assert resolve_fn("") == "flash"
+    assert resolve_fn("   ") == "flash"
 
-    # Existing Pro SSOT contract MUST stay untouched (test_tier_switch & test_brigade)
-    assert tier_models.PRO_STATION_MODELS["spec_critic"] == "gemini-3.8-flash-high"
+    # 2. "lite" -> "flash_lite" (checked before "flash" and "hydrogen")
+    assert resolve_fn("gemini-2.5-flash-lite") == "flash_lite"
+    assert resolve_fn("gemini-4-hydrogen-lite") == "flash_lite"
+
+    # 3. "flash" -> "flash"
+    assert resolve_fn("gemini-3.8-flash-high") == "flash"
+
+    # 4. "hydrogen" -> "flash" (MUST be checked BEFORE "high" / "xhigh"!)
+    assert resolve_fn("gemini-4-hydrogen-high") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-xhigh") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-medium") == "flash"
+    assert resolve_fn("gemini-4-hydrogen-low") == "flash"
+
+    # 5. "neon" | "opus" | "sonnet" | "xhigh" | "high" | "pro" -> "pro"
+    assert resolve_fn("gemini-4-neon-low") == "pro"
+    assert resolve_fn("gemini-4-neon-medium") == "pro"
+    assert resolve_fn("gemini-4-neon-high") == "pro"
+    assert resolve_fn("gemini-4-neon-xhigh") == "pro"
+    assert resolve_fn("claude-opus-5-5-high") == "pro"
+    assert resolve_fn("claude-sonnet-5-5-medium") == "pro"
+    assert resolve_fn("gemini-4-carbon-high") == "pro"
+
+    # 6. Default fallback -> "flash"
+    assert resolve_fn("gemini-4-carbon-medium") == "flash"
+    assert resolve_fn("unknown-model-x") == "flash"
+
+    # Slice 1 (#9): Pro SSOT uses Neon/Hydrogen matrix (zero retired gemini-3.8-flash)
+    assert tier_models.PRO_STATION_MODELS["spec_critic"] == "gemini-4-neon-high"
+    assert tier_models.PRO_STATION_MODELS["coder"] == "gemini-4-hydrogen-medium"
     ssot_json = json.loads((REPO_ROOT / "tools" / "brigade" / "station_models.json").read_text(encoding="utf-8"))
-    assert ssot_json["tiers"]["pro"]["stations"]["spec_critic"]["model"] == "gemini-3.8-flash-high"
+    assert ssot_json["tiers"]["pro"]["stations"]["spec_critic"]["model"] == "gemini-4-neon-high"
+    assert ssot_json["tiers"]["pro"]["stations"]["coder"]["model"] == "gemini-4-hydrogen-medium"
 
 
 def test_station_selector_normalizes_missing_or_non_enum_subagent_model(
@@ -105,23 +128,33 @@ def test_station_selector_normalizes_missing_or_non_enum_subagent_model(
 
 
 # ---------------------------------------------------------------------------
-# 2. Native SPEC_CRITIC Station Dispatch (Ultra Swarm vs Pro Subagent)
+# 2. Native SPEC_CRITIC & Active-Tier Swarm Dispatch (Unified Pro & Ultra Swarm)
 # ---------------------------------------------------------------------------
 
 
-def test_build_subagent_and_spec_critic_dispatch_directives(tmp_path: Path) -> None:
+def test_build_subagent_and_spec_critic_dispatch_directives(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import inspect
+
     dispatch_mod = importlib.import_module("tools.brigade.station_dispatch")
     build_subagent = getattr(dispatch_mod, "build_subagent_dispatch_directive", None)
+    build_swarm = getattr(dispatch_mod, "build_swarm_dispatch_directive", None)
     build_critic = getattr(dispatch_mod, "build_spec_critic_dispatch", None)
     assert callable(build_subagent), "station_dispatch.py must define build_subagent_dispatch_directive"
+    assert callable(build_swarm), "station_dispatch.py must define build_swarm_dispatch_directive"
     assert callable(build_critic), "station_dispatch.py must define build_spec_critic_dispatch"
+
+    sig_swarm = inspect.signature(build_swarm)
+    assert "tier" in sig_swarm.parameters, "build_swarm_dispatch_directive must accept tier: Optional[str] = None"
+    assert sig_swarm.parameters["tier"].default is None
 
     repo = tmp_path / "repo"
     spec_file = repo / ".edge" / "specs" / "auth-flow.md"
     spec_file.parent.mkdir(parents=True, exist_ok=True)
     spec_file.write_text("# Auth Flow Spec\n", encoding="utf-8")
 
-    # 1. build_subagent_dispatch_directive resolves native model enum cleanly
+    # 1. build_subagent_dispatch_directive backward-compat enum normalization preserved
     sub_pro = build_subagent("spec_critic", "Review spec", model="claude-opus-5-5-high")
     assert sub_pro["tool"] == "invoke_subagent"
     assert sub_pro["TypeName"] == "self"
@@ -132,7 +165,32 @@ def test_build_subagent_and_spec_critic_dispatch_directives(tmp_path: Path) -> N
     sub_default = build_subagent("spec_critic", "Review spec")
     assert sub_default["Model"] in {"flash", "pro"}
 
-    # 2. Ultra tier -> native_swarm directive (swarm add spec_critic with claude-opus-5-5-high)
+    # 2. build_swarm_dispatch_directive resolves explicit & active tier (pro vs ultra)
+    state_path = Path(os.environ["EDGE_TIER_STATE_PATH"])
+    state_path.write_text(
+        json.dumps({"tier": "pro", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    sw_active_pro = build_swarm("examiner", "Audit slice")
+    assert sw_active_pro["action"] == "add"
+    assert sw_active_pro["name"] == "examiner"
+    assert sw_active_pro["model"] == "gemini-4-neon-medium"
+    assert sw_active_pro["fork"] == "spec_writer"
+
+    sw_explicit_ultra = build_swarm("examiner", "Audit slice", tier="ultra")
+    assert sw_explicit_ultra["model"] == "gemini-4-neon-high"
+    assert sw_explicit_ultra["fork"] == "spec_writer"
+
+    state_path.write_text(
+        json.dumps({"tier": "ultra", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    sw_active_ultra = build_swarm("coder", "Implement slice")
+    assert sw_active_ultra["model"] == "gemini-4-hydrogen-high"
+    sw_explicit_pro = build_swarm("coder", "Implement slice", tier="pro")
+    assert sw_explicit_pro["model"] == "gemini-4-hydrogen-medium"
+
+    # 3. Ultra tier -> native_swarm directive (swarm add spec_critic with claude-opus-5-5-high)
     mode_u, dir_u, prompt_u = build_critic(repo, spec_file, "Full critique prompt", tier="ultra", issue_number=77)
     assert mode_u == "native_swarm"
     assert dir_u["action"] == "add"
@@ -142,13 +200,12 @@ def test_build_subagent_and_spec_critic_dispatch_directives(tmp_path: Path) -> N
     assert prompt_u == repo / ".edge" / "cache" / "issues" / "77-critic-prompt.md"
     assert "Full critique prompt" in prompt_u.read_text(encoding="utf-8")
 
-    # 3. Pro tier -> native_subagent directive (invoke_subagent with native enum)
+    # 4. Pro tier -> unified native_swarm directive (swarm add spec_critic with gemini-4-neon-high)
     mode_p, dir_p, prompt_p = build_critic(repo, spec_file, "Pro critique prompt", tier="pro")
-    assert mode_p == "native_subagent"
-    assert dir_p["tool"] == "invoke_subagent"
-    assert dir_p["TypeName"] == "self"
-    assert dir_p["Role"] == "Spec Critic"
-    assert dir_p["Model"] in {"flash", "pro"}
+    assert mode_p == "native_swarm"
+    assert dir_p["action"] == "add"
+    assert dir_p["name"] == "spec_critic"
+    assert dir_p["model"] == "gemini-4-neon-high"
     assert prompt_p.is_file()
     assert prompt_p == repo / ".edge" / "specs" / "auth-flow-critic-prompt.md"
 
@@ -175,7 +232,7 @@ def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
     assert base_res.dispatch_mode == "cli"
     assert base_res.dispatch_directive is None
 
-    # 1. Explicit native=True skips agy CLI completely and returns native_subagent (Pro) or native_swarm (Ultra)
+    # 1. Explicit native=True skips agy CLI completely and returns native_swarm for BOTH Ultra and Pro
     monkeypatch.setattr(
         sc_mod,
         "run_command",
@@ -184,7 +241,7 @@ def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
     state_path = Path(os.environ["EDGE_TIER_STATE_PATH"])
     tier_mod.atomic_write_json(
         state_path,
-        tier_mod.create_tier_state("ultra", "main").to_dict(),
+        tier_mod.create_tier_state("ultra", "main").to_persisted_dict(),
     )
 
     res_ultra = sc_mod.run_spec_critique(repo, spec_file, native=True)
@@ -192,25 +249,30 @@ def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
     assert res_ultra.dispatch_mode == "native_swarm"
     assert isinstance(res_ultra.dispatch_directive, dict)
     assert res_ultra.dispatch_directive.get("name") == "spec_critic"
+    assert res_ultra.dispatch_directive.get("model") == "claude-opus-5-5-high"
 
-    # Switch to Pro tier -> native_subagent
+    # Switch to Pro tier -> unified native_swarm with gemini-4-neon-high
     tier_mod.atomic_write_json(
         state_path,
-        tier_mod.create_tier_state("pro", "main").to_dict(),
+        tier_mod.create_tier_state("pro", "main").to_persisted_dict(),
     )
     res_pro = sc_mod.run_spec_critique(repo, spec_file, native=True)
     assert res_pro.success is True
-    assert res_pro.dispatch_mode == "native_subagent"
+    assert res_pro.dispatch_mode == "native_swarm"
     assert isinstance(res_pro.dispatch_directive, dict)
-    assert res_pro.dispatch_directive.get("Model") in {"flash", "pro"}
+    assert res_pro.dispatch_directive.get("action") == "add"
+    assert res_pro.dispatch_directive.get("name") == "spec_critic"
+    assert res_pro.dispatch_directive.get("model") == "gemini-4-neon-high"
+    assert res_pro.model_used == "gemini-4-neon-high"
 
     # 2. Missing agy binary fallback when native=False & shutil.which("agy") is None
     monkeypatch.setattr(shutil, "which", lambda name: None if name == "agy" else "/usr/bin/git")
     monkeypatch.setattr(sc_mod, "run_command", lambda *a, **kw: (127, "", "agy: command not found"))
     res_missing_agy = sc_mod.run_spec_critique(repo, spec_file)
     assert res_missing_agy.success is True
-    assert res_missing_agy.dispatch_mode == "native_subagent"
+    assert res_missing_agy.dispatch_mode == "native_swarm"
     assert isinstance(res_missing_agy.dispatch_directive, dict)
+    assert res_missing_agy.dispatch_directive.get("model") == "gemini-4-neon-high"
 
     # 3. Non-missing-binary error (e.g. Fatal: model unavailable) STILL fails cleanly even when agy not on PATH
     monkeypatch.setattr(
@@ -241,8 +303,9 @@ def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
     assert rc == 0, out
     payload = json.loads(out)
     assert payload["success"] is True
-    assert payload["dispatch_mode"] == "native_subagent"
+    assert payload["dispatch_mode"] == "native_swarm"
     assert isinstance(payload["dispatch_directive"], dict)
+    assert payload["dispatch_directive"].get("model") == "gemini-4-neon-high"
 
 
 # ---------------------------------------------------------------------------

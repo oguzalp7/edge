@@ -13,14 +13,12 @@ def _print_handoff_banner(handoff: Dict[str, Any]) -> None:
     print(f"   Target State:    {handoff['target_state']}")
     print(f"   Target Role:     {handoff['target_role']} ({handoff['station_name']})")
     print(f"   Conversation ID: {handoff['recipient_cid'] or '[NOT_REGISTERED]'}")
-    print(f"   Model:           {handoff['model']}\n   Suggested Action:")
-    cid, inst = handoff.get("recipient_cid", ""), handoff.get("instruction", "")
-    if cid:
-        target_cid = "<orchestrator_cid>" if cid == "orchestrator" else cid
-        print(f'     send_message(\n       Recipient: "{target_cid}",\n       Message: "{inst}"\n     )')
-    else:
-        print(f"     ⚠️ Station '{handoff['target_role']}' is not registered.")
-        print(f"     Register with: brigade register <repo> --role {handoff['target_role']} --conversation-id <id>")
+    print(f"   Model:           {handoff['model']}")
+    swarm_mention = handoff.get("swarm_mention") or "@coordinator"
+    inst = handoff.get("instruction", "")
+    swarm_action = handoff.get("swarm_action") or f'post_message(text="{swarm_mention} {inst}")'
+    print(f"   SWARM_RELAY ({swarm_mention}):")
+    print(f"     {swarm_action}")
     print("=" * 65 + "\n")
 
 

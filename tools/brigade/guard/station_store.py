@@ -48,12 +48,28 @@ class StationStore:
         temp_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         temp_file.replace(self.store_path)
 
-    def register(self, conversation_id: str, role: str, parent_cid: str = "", model: str = "flash") -> StationRecord:
+    def register(
+        self,
+        conversation_id: str,
+        role: str,
+        parent_cid: str = "",
+        model: str = "flash",
+        swarm_name: str = "",
+    ) -> StationRecord:
         if not conversation_id:
             raise ValueError("conversation_id is required")
         canonical = normalize_role(role) or role.strip().upper()
         now_iso = datetime.now(timezone.utc).isoformat()
-        record = StationRecord(conversation_id, role, canonical, parent_cid, model=model or "flash", registered_at=now_iso, last_active_at=now_iso)
+        record = StationRecord(
+            conversation_id,
+            role,
+            canonical,
+            parent_cid,
+            model=model or "flash",
+            registered_at=now_iso,
+            last_active_at=now_iso,
+            swarm_name=swarm_name.strip(),
+        )
         env = self.load()
         env.get_stations()[conversation_id] = record.to_dict()
         if parent_cid:
@@ -78,6 +94,9 @@ class StationStore:
 
     def mark_rotated(self, conversation_id: str) -> None:
         self._set_status(conversation_id, "ROTATED")
+
+    def mark_stale(self, conversation_id: str) -> None:
+        self._set_status(conversation_id, "STALE")
 
 
 def get_active_stations_path() -> Path:
@@ -114,8 +133,20 @@ def save_active_stations(data: Union[StationStoreEnvelope, Dict[str, Any]]) -> N
     StationStore(effective_stations_file()).save(data)
 
 
-def register_station(conversation_id: str, role: str, parent_cid: str = "", model: str = "flash") -> Optional[StationRecord]:
-    return StationStore(effective_stations_file()).register(conversation_id, role, parent_cid, model=model) if conversation_id else None
+def register_station(
+    conversation_id: str,
+    role: str,
+    parent_cid: str = "",
+    model: str = "flash",
+    swarm_name: str = "",
+) -> Optional[StationRecord]:
+    return (
+        StationStore(effective_stations_file()).register(
+            conversation_id, role, parent_cid, model=model, swarm_name=swarm_name
+        )
+        if conversation_id
+        else None
+    )
 
 
 def find_active_station(role: str, parent_cid: str = "") -> Optional[Tuple[str, Dict[str, Any]]]:
@@ -126,7 +157,7 @@ def find_active_station(role: str, parent_cid: str = "") -> Optional[Tuple[str, 
         if not isinstance(info, dict):
             continue
         st_role = normalize_role(info.get("role", "") or info.get("canonicalRole", "")) or info.get("role", "").upper()
-        if st_role == canonical and info.get("status", "IDLE") not in ("EXHAUSTED", "ROTATED", "TERMINATED"):
+        if st_role == canonical and info.get("status", "IDLE") not in ("EXHAUSTED", "ROTATED", "TERMINATED", "STALE"):
             if not parent_cid or info.get("parentConversationId") == parent_cid:
                 return cid, info
     return None

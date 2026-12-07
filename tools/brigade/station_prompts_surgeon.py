@@ -26,7 +26,7 @@ def _surgeon_track_details(ticket: Ticket, base_branch: str, target_label: str, 
 6. Gate Verification: Run `python tools/gate.py . --track ui --base {base_branch}`.
 7. Commit: Stage modified files and commit with message:
    `refactor(ui): {ticket.description.lower()} ({ticket.ticket_id})`
-8. Output: Report git diff summary, test output, and gate verification status."""
+8. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
         return neg, proto
     schema_glob, migration_glob = resolve_migration_paths(repo_path)
     neg = "\n".join([f"- {c}" for c in ticket.negative_constraints]) or (
@@ -43,7 +43,7 @@ def _surgeon_track_details(ticket: Ticket, base_branch: str, target_label: str, 
 5. Gate Verification: Run `python tools/gate.py . --track core --base {base_branch}`.
 6. Commit: Stage modified files (`git add {stage_target} src/lib/{ticket.domain}/repository.ts`) and commit with message:
    `refactor({ticket.domain}): {ticket.description.lower()} ({ticket.ticket_id})`
-7. Output: Report git diff summary, test output, and gate verification status."""
+7. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
     return neg, proto
 
 

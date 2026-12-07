@@ -30,7 +30,8 @@ MANDATORY SEAL & REPORT DISCIPLINE:
 Keep findings concise (under 350 words). Categorize findings by severity (CRITICAL, WARNING, ADVISORY).
 Before running `brigade advance`, you MUST seal your verdict via:
 `brigade seal-review <repo> --verdict PASS|FAIL --summary "<concise summary>" --evidence-reviewed "<paths>"`
-If clean, state: 'EXAMINER REVIEW: PASS' and seal `--verdict PASS`."""
+If clean, state: 'EXAMINER REVIEW: PASS' and seal `--verdict PASS`.
+Then run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (`@coder`/`@surgeon` on `POLISH`, `@coordinator` on `STAGING`)."""
 
 
 def build_examiner_prompt(ticket: Ticket, base_branch: str, repo_path: Optional[Path] = None) -> str:
@@ -89,7 +90,7 @@ INSTRUCTIONS:
 2. Run `{ticket.test_seam_command}` to verify hermetic cleanliness.
 3. Commit the changes:
    `git commit -am "refactor({ticket.domain}): polish review findings ({ticket.ticket_id})"`
-4. Report the resulting git diff and test verification output.
+4. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station).
 
 ---
 

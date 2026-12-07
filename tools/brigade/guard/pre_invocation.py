@@ -14,7 +14,7 @@ def _resolve_active_tier_for_payload(payload: dict) -> str:
     repo = _resolve_repo_candidate(payload) or Path.cwd()
     try:
         from tools.brigade.tier import get_tier_status
-        tier_name = str(get_tier_status(repo).tier).strip().lower()
+        tier_name = str(get_tier_status(repo, allow_git_fallback=False).tier).strip().lower()
         return tier_name if tier_name in ("pro", "ultra") else "pro"
     except Exception:
         return "pro"
@@ -22,25 +22,23 @@ def _resolve_active_tier_for_payload(payload: dict) -> str:
 
 def _build_orchestrator_ephemeral_message(payload: dict) -> str:
     tier_name = _resolve_active_tier_for_payload(payload)
-    common_head = (
+    tier_upper = tier_name.upper()
+    model_summary = (
+        "thinking `gemini-4-neon-high` (`seam_architect`: `gemini-4-neon-xhigh`), "
+        "`spec_critic`: `claude-opus-5-5-high`, execution `gemini-4-hydrogen-high` (`qa_engineer`: `gemini-4-hydrogen-medium`), `examiner`: `fork=\"spec_writer\"`"
+        if tier_name == "ultra"
+        else "thinking `gemini-4-neon-medium` (`seam_architect` & `spec_critic`: `gemini-4-neon-high`), "
+        "execution `gemini-4-hydrogen-medium`, `examiner`: `fork=\"spec_writer\"`"
+    )
+    return (
+        f"🚨 [EDGE ORCHESTRATOR ENFORCED — {tier_upper} SWARM MODE]: You are the Sovereign Commander (Orchestrator) in the Green Zone.\n"
         "- You do NOT write production source code (only Antigravity brain artifacts and `.edge/**` checkpoints are permitted).\n"
         "- UI Visual Gate (`lavish-axi`): When SPEC_WRITER produces `.lavish/*.html`, present the active session URL to the human and run `lavish-axi poll <file>` in the background (WaitMsBeforeAsync: 1000, IsDaemon: false). Await user approval before advancing to SEAM_ARCHITECT.\n"
-    )
-    if tier_name == "ultra":
-        return (
-            "🚨 [EDGE ORCHESTRATOR ENFORCED — ULTRA SWARM MODE]: You are the Sovereign Commander (Orchestrator) in the Green Zone.\n" + common_head
-            + "- Canonical Brigade Stations: SPEC_WRITER, RESEARCHER, SEAM_ARCHITECT, CODER, SURGEON, EXAMINER, QA_ENGINEER, SPEC_CRITIC.\n"
-            + "- Ultra Swarm-Native Station Dispatch Protocol: Use `swarm(action=\"add\", name=\"<role>\", model=\"<ssot_model>\", brief=\"...\")` "
-            + "governed by `tools/brigade/station_models.json` (canonical models: default `gemini-4-hydrogen-high`, `seam_architect`: `gemini-4-hydrogen-xhigh`, "
-            + "`spec_critic`: `claude-opus-5-5-high`, `qa_engineer`: `gemini-4-hydrogen-medium`, `examiner`: `fork=\"spec_writer\"`). "
-            + "Always reuse existing waiting/stopped swarm stations via `post_message` and read results via `read_board`. Spawning narrator or monitor daemons is strictly forbidden."
-        )
-    return (
-        "🚨 [EDGE ORCHESTRATOR ENFORCED]: You are the Sovereign Commander (Orchestrator) in the Green Zone.\n" + common_head
-        + "- Canonical Brigade Stations: SPEC_WRITER, RESEARCHER, SEAM_ARCHITECT, CODER, SURGEON, EXAMINER, QA_ENGINEER.\n"
-        + "- Anti-Graveyard Protocol: ALWAYS check existing stations with `manage_subagents(Action: 'list')`. "
-        + "If an active station exists for the role, REUSE it via `send_message`. Only call `invoke_subagent` if no station exists yet.\n"
-        + "- Ultra Tier Note: Runtime switch to `Ultra Swarm-Native Station Dispatch Protocol` via `python3 tools/brigade/tier.py switch ultra` (branchless)."
+        "- Canonical Brigade Stations: SPEC_WRITER, RESEARCHER, SEAM_ARCHITECT, CODER, SURGEON, EXAMINER, QA_ENGINEER, SPEC_CRITIC.\n"
+        "- Unified Swarm-Native Station Dispatch Protocol: Use `swarm(action=\"add\", name=\"<role>\", model=\"<ssot_model>\", brief=\"...\")` "
+        f"governed by `tools/brigade/station_models.json` ({tier_upper} SSOT: {model_summary}).\n"
+        "- Swarm Anti-Graveyard Reuse: Always reuse active GREEN persistent elephant stations via `post_message(text=\"@<worker> ...\")` and read results via `read_board`. "
+        "Goldfish reviewers (`EXAMINER`, `SPEC_CRITIC`) spawn fresh; spawning `narrator` or `monitor` daemons is strictly forbidden."
     )
 
 
@@ -60,7 +58,7 @@ def handle_pre_invocation(payload: dict) -> dict:
             "🚨 [BRIGADE STATION ENFORCED - QA_ENGINEER]: You are the persistent Sommelier & E2E QA Engineer in Edge Brigade.\n"
             "- Multi-Agent Delegation: Delegate all browser actions to the built-in `browser` subagent (`invoke_subagent(TypeName='browser', Model='flash')`).\n"
             "- Lavish Parity & Staging: Stage `.lavish/*.html` to `<Artifact Directory>/browser_sandbox/references/` so the browser subagent can inspect DOM parity.\n"
-            "- State Persistence: Verify DOM state retention after physical page reload, and execute DB/state cross-checks via WSL shell (`run_command`).\n"
+            "- State Persistence: Verify DOM state retention after physical page reload, and execute DB/state cross-checks via shell (`run_command`).\n"
             "- Proof Receipt Gate: Write verified results to `.edge/qa/proofs/<slug>.json` before calling `brigade advance`.\n"
             "- Negative Invariant: You CANNOT edit production code (`src/**`, `app/**`). Report code defects to CODER via POLISH."
         )}]}

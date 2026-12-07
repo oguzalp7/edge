@@ -1,7 +1,7 @@
 # Domain: brigade
 
 - **Owner / DRI:** @edge-brigade
-- **Concepts:** `zero-touch-worktree`, `native-worktree-fallback`, `exit-code-fsm`, `atomic-state-store`, `bounded-navigation`, `github-issues-ssot`, `fail-fast-tracker-auth`, `ephemeral-spec-cache`, `cross-os-runtime-env`, `doctor-preflight`, `cross-os-visual-bridge`, `cross-os-cli-entrypoints`
+- **Concepts:** `zero-touch-worktree`, `native-worktree-fallback`, `exit-code-fsm`, `atomic-state-store`, `bounded-navigation`, `github-issues-ssot`, `fail-fast-tracker-auth`, `ephemeral-spec-cache`, `cross-os-runtime-env`, `doctor-preflight`, `cross-os-visual-bridge`, `cross-os-cli-entrypoints`, `p2p-swarm-relay`
 
 ## Living Invariants
 - **[INV-BRIGADE-ZERO-TOUCH-TREE]** Production code and test edits occur exclusively inside an isolated leased worktree, never in the primary working tree.

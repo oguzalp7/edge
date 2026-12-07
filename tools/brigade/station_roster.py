@@ -38,15 +38,13 @@ class StationRosterMixin:
             lines.append(StationRosterMixin._format_roster_row(st))
         lines.extend([
             "",
-            "🤝 **PEER-TO-PEER HANDOFF RULES (Autonomous Kitchen Relay):**",
-            "- **Subagent Mode (Pro):** Message station directly via `send_message(Recipient='<conversation_id>', Message='...')`.",
-            "- **Swarm Mode (Ultra):** Wake sleeping worker on shared board via `@<role>` mention (e.g. `post_message(text='@coder Red tests passing. Begin surgery.')`).",
-            "- `seam_architect` -> `coder`: Red tests passing -> advance to `SURGERY`, message `coder` / wake via `@coder`.",
-            "- `coder`/`surgeon` -> `gate`: Verify passing -> advance to `GATE` (runs `tools/gate.py` & UI `diff_image.py`).",
-            "- `gate` -> `qa_engineer` (if QA needed) or `examiner` (`REVIEW`).",
-            "- `qa_engineer` -> `examiner`: Proof receipt verified -> advance to `REVIEW`, message `examiner` / wake via `@examiner`.",
-            "- `examiner` -> `coder`/`surgeon` (`POLISH`) or `@orchestrator` (`STAGING` after `brigade seal-review`).",
-            "- **Green-Zone Invariant:** Message `@orchestrator` ONLY upon reaching `STAGING` (`[READY_FOR_STAGING]`) or unresolvable `[ESCALATION]`!",
+            "🤝 **PEER-TO-PEER HANDOFF RULES (Autonomous Kitchen Relay — Unified Swarm):**",
+            "- **Deterministic Relay Rule:** NEVER guess the next station. Run `brigade advance <repo>`, read the printed `SWARM_RELAY` banner, and execute its exact `post_message(text=\"@<next> ...\")` directive.",
+            "- `seam_architect` -> `@coder` (or `@surgeon`): Red tests failing -> `brigade advance`, then follow `SWARM_RELAY` `post_message`.",
+            "- `coder`/`surgeon` -> `@coordinator` (`GATE`): Tests passing -> `brigade advance`, then follow `SWARM_RELAY` `post_message`.",
+            "- `qa_engineer` -> `@coordinator` (`REVIEW`): Proof receipt verified -> `brigade advance`, then execute `SWARM_RELAY` `post_message` to `@coordinator` (spawns fresh Goldfish `EXAMINER`).",
+            "- `examiner` -> `@coder`/`@surgeon` (`POLISH`) or `@coordinator` (`STAGING` after `brigade seal-review`): Run `brigade advance`, then follow `SWARM_RELAY` `post_message`.",
+            "- **Green-Zone Invariant:** Wake `@coordinator` ONLY when `SWARM_RELAY` directs `@coordinator` (`GATE`, `REVIEW`, `STAGING`, `[READY_FOR_STAGING]`, or `[ESCALATION]`).",
         ])
         return "\n".join(lines)
 
