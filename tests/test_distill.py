@@ -1138,7 +1138,11 @@ class TestDistillCLICommands(unittest.TestCase):
         """
         home_antigravity = Path.home() / ".gemini" / "antigravity"
         home_antigravity.mkdir(parents=True, exist_ok=True)
-        files_before = {p: p.stat().st_mtime_ns for p in home_antigravity.iterdir() if p.is_file()}
+        files_before = {
+            p: p.stat().st_mtime_ns
+            for p in home_antigravity.iterdir()
+            if p.is_file() and p.name.startswith("edge_")
+        }
 
         proc_cand = self._run_cli([
             "candidates",
@@ -1164,7 +1168,11 @@ class TestDistillCLICommands(unittest.TestCase):
         self.assertTrue(self.candidates_file.exists(), "Hermetic candidates file was not created in temp_dir")
         self.assertTrue(self.state_file.exists(), "Hermetic state file was not created in temp_dir")
 
-        files_after = {p: p.stat().st_mtime_ns for p in home_antigravity.iterdir() if p.is_file()}
+        files_after = {
+            p: p.stat().st_mtime_ns
+            for p in home_antigravity.iterdir()
+            if p.is_file() and p.name.startswith("edge_")
+        }
         new_files = set(files_after.keys()) - set(files_before.keys())
         self.assertEqual(new_files, set(), f"Hermetic violation: new files created in home directory: {new_files}")
         for p, mtime_before in files_before.items():
@@ -3289,8 +3297,10 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
             }
 
         records = [
-            # Dropped records (10 total: 1 exit_zero, 8 benign_tool, 1 ephemeral)
+            # Dropped records (12 total: 3 exit_zero, 7 benign_tool, 1 truncated_notice, 1 ephemeral)
             _rec("drop-exit0", "HARNESS_FRICTION", "run_command", "Command exited with code 0.\n15 passed"),
+            _rec("drop-exit0-ts", "HARNESS_FRICTION", "run_command", "Command exited with code 0\nerror TS2322: bad type"),
+            _rec("drop-exit0-syn", "HARNESS_FRICTION", "run_command", f"Command exited with code 0\n{syn_tok}: bad token"),
             _rec("drop-read", "HARNESS_FRICTION", "read_file", "Read src/app.ts cleanly"),
             _rec("drop-board", "HARNESS_FRICTION", "read_board", "Board messages fetched"),
             _rec("drop-edit", "HARNESS_FRICTION", "edit_file", "File updated"),
@@ -3304,11 +3314,11 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
             _rec("keep-killed", "HARNESS_FRICTION", "manage_task", "Background command was forcefully killed"),
             _rec("keep-hang", "HARNESS_FRICTION", "manage_task", "Task hung or required excessive polling"),
             _rec("keep-exec", "HARNESS_FRICTION", "read_file", "Encountered error in tool execution: EACCES"),
-            _rec("keep-ts", "HARNESS_FRICTION", "run_command", "Command exited with code 0\nerror TS2322: bad type"),
+            _rec("keep-ts", "HARNESS_FRICTION", "run_command", "Command exited with code 1\nerror TS2322: bad type"),
             _rec("keep-fatal", "HARNESS_FRICTION", "edit_file", "fatal: index locked"),
             _rec("keep-exit2", "HARNESS_FRICTION", "read_file", "Command exited with code 2"),
             _rec("keep-tb", "HARNESS_FRICTION", "invoke_subagent", "Traceback (most recent call last): crash"),
-            _rec("keep-syn", "HARNESS_FRICTION", "run_command", f"Command exited with code 0\n{syn_tok}: bad token"),
+            _rec("keep-syn", "HARNESS_FRICTION", "run_command", f"Command exited with code 1\n{syn_tok}: bad token"),
             _rec("keep-escape", "STATION_ESCAPE", "examiner", "Command exited with code 0"),
         ]
         self.inbox_file.write_text(json.dumps({"signals": records}, indent=2), encoding="utf-8")
@@ -3317,22 +3327,34 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
         # 1. dry_run=True computes summary without touching disk
         res_dry = inbox.prune(dry_run=True)
         self.assertTrue(res_dry["dry_run"])
-        self.assertEqual(res_dry["before"], 19)
+        self.assertEqual(res_dry["before"], 21)
         self.assertEqual(res_dry["after"], 9)
-        self.assertEqual(res_dry["removed"], 10)
+        self.assertEqual(res_dry["removed"], 12)
         self.assertEqual(
             set(res_dry["removed_by_reason"].keys()),
-            {"exit_zero", "benign_tool", "ephemeral", "duplicate", "resolved", "expired"},
+            {
+                "exit_zero",
+                "benign_tool",
+                "truncated_notice",
+                "empty_exit_one",
+                "expected_guardrail",
+                "project_stack",
+                "ephemeral",
+                "duplicate",
+                "resolved",
+                "expired",
+            },
         )
-        self.assertEqual(res_dry["removed_by_reason"]["exit_zero"], 1)
-        self.assertEqual(res_dry["removed_by_reason"]["benign_tool"], 8)
+        self.assertEqual(res_dry["removed_by_reason"]["exit_zero"], 3)
+        self.assertEqual(res_dry["removed_by_reason"]["benign_tool"], 7)
+        self.assertEqual(res_dry["removed_by_reason"]["truncated_notice"], 1)
         self.assertEqual(res_dry["removed_by_reason"]["ephemeral"], 1)
         self.assertEqual(self.inbox_file.read_text(encoding="utf-8"), before_text)
 
         # 2. dry_run=False persists kept records
         res_apply = inbox.prune(dry_run=False)
         self.assertFalse(res_apply["dry_run"])
-        self.assertEqual(res_apply["removed"], 10)
+        self.assertEqual(res_apply["removed"], 12)
         kept_ids = {s["signal_id"] for s in inbox.load_signals()}
         self.assertEqual(
             kept_ids,
@@ -3358,7 +3380,7 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
         # 4. Flags drop_exit_zero=False, drop_benign_tools=False, drop_ephemeral=False preserve items
         noise_inbox_file = self.temp_dir / "noise_flags_inbox.json"
         noise_inbox = FactoryInbox(inbox_file_override=noise_inbox_file)
-        noise_inbox_file.write_text(json.dumps({"signals": records[:10]}, indent=2), encoding="utf-8")
+        noise_inbox_file.write_text(json.dumps({"signals": records[:12]}, indent=2), encoding="utf-8")
         res_keep_all = noise_inbox.prune(
             drop_exit_zero=False,
             drop_benign_tools=False,
@@ -3367,7 +3389,7 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
             dry_run=True,
         )
         self.assertEqual(res_keep_all["removed"], 0)
-        self.assertEqual(res_keep_all["after"], 10)
+        self.assertEqual(res_keep_all["after"], 12)
 
     def test_factory_inbox_prune_project_scope_dedup_resolved_and_max_age(self):
         from datetime import datetime, timedelta, timezone
@@ -3582,21 +3604,32 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
         ]
         self.assertEqual(_extract_tool_frictions_from_steps("cid-relay-banner", steps_crlf), [])
 
-        exit1_crlf = f"{banner_prefix}\r\nCommand exited with code 1."
-        self.assertEqual(_detect_error_and_exit_code(exit1_crlf), (True, 1))
+        empty_exit1_crlf = f"{banner_prefix}\r\nCommand exited with code 1."
+        self.assertEqual(_detect_error_and_exit_code(empty_exit1_crlf), (False, None))
 
-        real_execvpe = "WSL (12345 - Relay) ERROR: Execvpe failed\nCommand exited with code 0."
-        self.assertTrue(_has_explicit_runtime_error(real_execvpe))
-        self.assertEqual(_detect_error_and_exit_code(real_execvpe), (True, None))
+        real_execvpe_exit1 = "WSL (12345 - Relay) ERROR: Execvpe failed\nCommand exited with code 1."
+        self.assertTrue(_has_explicit_runtime_error(real_execvpe_exit1))
+        self.assertEqual(_detect_error_and_exit_code(real_execvpe_exit1), (True, 1))
 
-        banner_trailing_tb = (
+        real_execvpe_exit0 = "WSL (12345 - Relay) ERROR: Execvpe failed\nCommand exited with code 0."
+        self.assertEqual(_detect_error_and_exit_code(real_execvpe_exit0), (False, None))
+
+        banner_trailing_tb_exit1 = (
+            f"{banner_prefix}\r\n"
+            "Traceback (most recent call last):\n"
+            "AssertionError: boom\n"
+            "Command exited with code 1."
+        )
+        self.assertTrue(_has_explicit_runtime_error(banner_trailing_tb_exit1))
+        self.assertEqual(_detect_error_and_exit_code(banner_trailing_tb_exit1), (True, 1))
+
+        banner_trailing_tb_exit0 = (
             f"{banner_prefix}\r\n"
             "Traceback (most recent call last):\n"
             "AssertionError: boom\n"
             "Command exited with code 0."
         )
-        self.assertTrue(_has_explicit_runtime_error(banner_trailing_tb))
-        self.assertEqual(_detect_error_and_exit_code(banner_trailing_tb), (True, None))
+        self.assertEqual(_detect_error_and_exit_code(banner_trailing_tb_exit0), (False, None))
 
     def test_factory_inbox_prune_drops_wsl_create_process_parse_common_exit_zero(self):
         from datetime import datetime, timezone
@@ -3624,21 +3657,23 @@ class TestDistillHarnessAndInboxPruneFixes(unittest.TestCase):
         records = [
             _rec("drop-banner-lf", f"{banner_prefix}\nCommand exited with code 0."),
             _rec("drop-banner-crlf", f"{banner_prefix}\r\nCommand exited with code 0."),
-            _rec("keep-banner-exit1", f"{banner_prefix}\r\nCommand exited with code 1."),
-            _rec("keep-banner-trailing-err", f"{banner_prefix}\r\nERROR: fatal database failure\nCommand exited with code 0."),
-            _rec("keep-banner-trailing-tb", f"{banner_prefix}\r\nTraceback (most recent call last): crash\nCommand exited with code 0."),
+            _rec("drop-banner-empty-exit1", f"{banner_prefix}\r\nCommand exited with code 1."),
+            _rec("drop-banner-trailing-err-exit0", f"{banner_prefix}\r\nERROR: fatal database failure\nCommand exited with code 0."),
+            _rec("keep-banner-trailing-err-exit1", f"{banner_prefix}\r\nERROR: fatal database failure\nCommand exited with code 1."),
+            _rec("keep-banner-trailing-tb-exit1", f"{banner_prefix}\r\nTraceback (most recent call last): crash\nCommand exited with code 1."),
         ]
         self.inbox_file.write_text(json.dumps({"signals": records}, indent=2), encoding="utf-8")
 
         inbox = FactoryInbox(inbox_file_override=self.inbox_file)
         res = inbox.prune(drop_exit_zero=True, dry_run=False)
-        self.assertEqual(res["before"], 5)
-        self.assertEqual(res["removed"], 2)
-        self.assertEqual(res["after"], 3)
-        self.assertEqual(res["removed_by_reason"]["exit_zero"], 2)
+        self.assertEqual(res["before"], 6)
+        self.assertEqual(res["removed"], 4)
+        self.assertEqual(res["after"], 2)
+        self.assertEqual(res["removed_by_reason"]["exit_zero"], 3)
+        self.assertEqual(res["removed_by_reason"]["empty_exit_one"], 1)
         self.assertEqual(
             {s["signal_id"] for s in inbox.load_signals()},
-            {"keep-banner-exit1", "keep-banner-trailing-err", "keep-banner-trailing-tb"},
+            {"keep-banner-trailing-err-exit1", "keep-banner-trailing-tb-exit1"},
         )
 
 

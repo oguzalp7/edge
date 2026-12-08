@@ -52,15 +52,18 @@ def register_session_inbox_parsers(subparsers: Any) -> None:
         p_sub.add_argument("--format", choices=["human", "toon"], default="human", help="Output format")
         p_sub.add_argument("--output", help="Output file")
 
-    p_inbox = subparsers.add_parser("inbox", help="Inspect, prune, or clear factory inbox")
-    p_inbox.add_argument("action", nargs="?", default="list", choices=["list", "prune", "clear"], help="Action")
+    p_inbox = subparsers.add_parser("inbox", help="Inspect, prune, resolve, or clear factory inbox")
+    p_inbox.add_argument("action", nargs="?", default="list", choices=["list", "prune", "resolve", "clear"], help="Action")
     p_inbox.add_argument("--pending-only", action="store_true", help="List only unresolved signals")
-    p_inbox.add_argument("--dry-run", action="store_true", help="Preview prune counts without modifying disk")
+    p_inbox.add_argument("--dry-run", action="store_true", help="Preview prune or resolve counts without modifying disk")
     p_inbox.add_argument("--no-drop-exit-zero", action="store_true", help="Keep exit=0 harness signals")
     p_inbox.add_argument("--no-drop-benign-tools", action="store_true", help="Keep benign tool signals")
+    p_inbox.add_argument("--drop-project-stack", action="store_true", help="Drop misrouted project-stack signals")
     p_inbox.add_argument("--resolved-only", action="store_true", help="Only prune already-resolved signals")
     p_inbox.add_argument("--max-age-days", type=int, default=None, help="Drop signals older than N days")
-    p_inbox.add_argument("--project", default=None, help="Scope prune to project path")
+    p_inbox.add_argument("--project", default=None, help="Scope prune or resolve to project path")
+    p_inbox.add_argument("--id", action="append", dest="signal_ids", default=None, help="Resolve specific signal ID (repeatable)")
+    p_inbox.add_argument("--all", action="store_true", dest="resolve_all", help="Resolve all pending signals")
     p_inbox.add_argument("--format", choices=["human", "json"], default="human", help="Output format")
 
 

@@ -7,12 +7,34 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from tools.distill.models import ToolFrictionSignal
-from tools.distill.state import BENIGN_WSL_RELAY_BANNER_RE
+from tools.distill.state_io import (
+    BENIGN_WSL_RELAY_BANNER_RE,
+    EXPECTED_GUARDRAIL_MARKERS,
+    _ANCHORED_NONZERO_EXIT_RE,
+    _BACKGROUND_NOTICE_MARKER,
+    _TOOL_EXEC_ERROR_MARKER,
+    _TRUNCATED_NOTICE_MARKER,
+    _is_anchored_zero_exit,
+    _is_benign_manage_task_status,
+    _is_empty_exit_one,
+)
 
 READ_SEARCH_TOOLS = {"read_file", "view_file", "find_by_name", "grep_search", "list_dir"}
 SEARCH_ONLY_TOOLS = {"grep_search", "find_by_name"}
 READ_ONLY_TOOLS = {"read_file", "view_file"}
 MUTATION_TOOLS = {"edit_file", "write_file", "replace_file_content", "multi_replace_file_content"}
+
+_FALLBACK_ZERO_EXIT_RE = re.compile(r"(?m)^\s*exit(?: code|=)\s*0\b")
+_NONZERO_EXIT_CODE_RE = re.compile(r"(?:Command exited with code\s+([1-9]\d*)\b|exit(?: code|=)\s*([1-9]\d*)\b)")
+_FILE_LISTING_HEADER_RE = re.compile(r"(?m)^Showing lines \d+")
+_NUMBERED_LINE_RE = re.compile(r"(?m)^\s*\d+:\s")
+_UNREADABLE_FILE_RE = re.compile(r"(?:appears to be a binary file|cannot be read as text)", re.IGNORECASE)
+_ERROR_EXCERPT_LINE_RE = re.compile(
+    r"(?:Command exited with code\s+[1-9]\d*|exit(?: code|=)\s*[1-9]\d*|"
+    r"Encountered error in tool execution|Traceback \(most recent call last\)|"
+    r"\b(?:[A-Za-z]+Error|[A-Za-z]+Exception):|\bERROR:|\berror TS\d+\b|"
+    r"\bfatal:|\bFAILED\b|\bFAIL |npm ERR!|Command failed)",
+)
 
 
 def _gather_subsequent_result_list(steps: List[Dict[str, Any]], start_idx: int) -> List[str]:
@@ -35,7 +57,7 @@ def _gather_subsequent_results(steps: List[Dict[str, Any]], start_idx: int) -> s
 def _has_explicit_runtime_error(text: str) -> bool:
     cleaned_text = BENIGN_WSL_RELAY_BANNER_RE.sub("", text)
     markers = (
-        "Encountered error in tool execution",
+        _TOOL_EXEC_ERROR_MARKER,
         "Traceback (most recent call last)",
         "AssertionError",
         "SyntaxError",
@@ -48,23 +70,45 @@ def _has_explicit_runtime_error(text: str) -> bool:
     return bool(re.search(r"WSL\s*\(\s*\d+\s*-\s*Relay\s*\)\s*ERROR:", cleaned_text, re.IGNORECASE))
 
 
+def _is_zero_exit(result_text: str) -> bool:
+    if _is_anchored_zero_exit(result_text):
+        return True
+    if _ANCHORED_NONZERO_EXIT_RE.search(result_text) or _NONZERO_EXIT_CODE_RE.search(result_text):
+        return False
+    return bool(_FALLBACK_ZERO_EXIT_RE.search(result_text))
+
+
+def _looks_like_file_listing(result_text: str) -> bool:
+    return bool(_FILE_LISTING_HEADER_RE.search(result_text) or _NUMBERED_LINE_RE.search(result_text))
+
+
 def _detect_read_search_tool_error(result_text: str) -> Tuple[bool, Optional[int]]:
-    is_zero_exit = bool(re.search(r"(?:Command exited with code\s+0\b|exit(?: code|=)\s*0\b)", result_text))
-    if is_zero_exit and "Encountered error in tool execution" not in result_text:
-        return False, None
-    m_code = re.search(r"Command exited with code\s+([1-9]\d*)\b", result_text)
-    if m_code:
-        return True, int(m_code.group(1))
-    if "Encountered error in tool execution" in result_text:
+    if _TOOL_EXEC_ERROR_MARKER in result_text:
         return True, None
+    if _is_zero_exit(result_text) or _looks_like_file_listing(result_text):
+        return False, None
+    if _UNREADABLE_FILE_RE.search(result_text):
+        return True, None
+    m_code = re.search(r"Command exited with code\s+([1-9]\d*)\b", result_text)
+    if m_code and not _is_empty_exit_one(result_text):
+        return True, int(m_code.group(1))
     return False, None
 
 
+def _is_suppressed_command_output(result_text: str) -> bool:
+    if _BACKGROUND_NOTICE_MARKER in result_text and _TOOL_EXEC_ERROR_MARKER not in result_text:
+        return True
+    if any(marker in result_text for marker in EXPECTED_GUARDRAIL_MARKERS):
+        return True
+    return _is_empty_exit_one(result_text)
+
+
 def _detect_error_and_exit_code(result_text: str) -> Tuple[bool, Optional[int]]:
-    is_zero_exit = bool(re.search(r"(?:Command exited with code\s+0\b|exit(?: code|=)\s*0\b)", result_text))
-    if is_zero_exit and not _has_explicit_runtime_error(result_text):
+    if _is_zero_exit(result_text):
+        return (_TOOL_EXEC_ERROR_MARKER in result_text), None
+    if _is_suppressed_command_output(result_text):
         return False, None
-    m_code = re.search(r"(?:Command exited with code\s+([1-9]\d*)\b|exit(?: code|=)\s*([1-9]\d*)\b)", result_text)
+    m_code = _NONZERO_EXIT_CODE_RE.search(result_text)
     if m_code:
         return True, int(m_code.group(1) or m_code.group(2))
     if _has_explicit_runtime_error(result_text):
@@ -81,11 +125,29 @@ def _evaluate_tool_call_friction(
     tc_text: str,
     multi_unaligned: bool,
 ) -> Tuple[bool, Optional[int]]:
-    if tc.get("name", "") in READ_SEARCH_TOOLS:
+    tool_name = tc.get("name", "")
+    if tool_name in READ_SEARCH_TOOLS:
         if multi_unaligned:
-            return ("Encountered error in tool execution" in tc_text), None
+            return (_TOOL_EXEC_ERROR_MARKER in tc_text), None
         return _detect_read_search_tool_error(tc_text)
+    if tool_name == "manage_task" and _is_benign_manage_task_status(tc_text):
+        return False, None
     return _detect_error_and_exit_code(tc_text)
+
+
+def _extract_error_excerpt(result_text: str, max_chars: int = 300) -> str:
+    stripped = result_text.strip()
+    if _TRUNCATED_NOTICE_MARKER not in stripped:
+        return stripped[:max_chars]
+    body = [
+        ln.strip()
+        for ln in stripped.splitlines()
+        if ln.strip() and not ln.strip().startswith(_TRUNCATED_NOTICE_MARKER)
+    ]
+    matched = [ln for ln in body if _ERROR_EXCERPT_LINE_RE.search(ln)]
+    if matched:
+        return "\n".join(matched)[:max_chars]
+    return "\n".join(body)[-max_chars:] if body else stripped[:max_chars]
 
 
 def _build_tool_friction_signal(
@@ -101,7 +163,7 @@ def _build_tool_friction_signal(
         signal_id=f"SIG-TOOL-{cid[:8]}-{idx}",
         tool_name=tc.get("name", "tool"),
         command_or_args=args.get("CommandLine", str(args)),
-        error_output=result_text.strip()[:300],
+        error_output=_extract_error_excerpt(result_text),
         conversation_id=cid,
         step_index=idx,
         timestamp=step.get("created_at", datetime.now(timezone.utc).isoformat()),

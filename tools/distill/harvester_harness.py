@@ -3,37 +3,46 @@ Harness vs project signal routing and flight-recorder entry parsing.
 """
 
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from tools.distill.lexical_gate import LexicalStackGate
 from tools.distill.models import StationEscapeSignal, ToolFrictionSignal
 from tools.distill.state import FactoryInbox
-
-HARNESS_KEYWORDS = (
-    "brigade",
-    "treehouse",
-    "orchestrator_guard",
-    "wsl (",
-    "tools/distill",
-    "tasks-axi",
-    "frontier-axi",
-    "aborted in state",
-    "examiner review: pass",
-    "manage_task",
-    "background_hang",
-    "task_killed",
+from tools.distill.state_io import (
+    EDGE_HARNESS_ANCHORS,
+    _is_benign_manage_task_status,
+    _strip_benign_wsl_relay_lines,
+    _strip_control_and_ansi,
+    has_edge_harness_anchor,
 )
+
+HARNESS_KEYWORDS = EDGE_HARNESS_ANCHORS
+_GENUINE_WSL_RELAY_ERROR_RE = re.compile(r"WSL\s*\(\s*\d+\s*-\s*Relay\s*\)\s*ERROR:", re.IGNORECASE)
+
+
+def _is_friction_harness_signal(sig: ToolFrictionSignal) -> bool:
+    err_type = str(getattr(sig, "error_type", "")).lower()
+    if err_type in ("task_killed", "background_hang"):
+        return True
+    cleaned_cmd = _strip_benign_wsl_relay_lines(_strip_control_and_ansi(sig.command_or_args))
+    cleaned_err = _strip_benign_wsl_relay_lines(_strip_control_and_ansi(sig.error_output))
+    if (sig.tool_name or "").lower() == "manage_task" and _is_benign_manage_task_status(cleaned_err):
+        return False
+    comb = f"{cleaned_cmd} {cleaned_err} {sig.tool_name} {err_type}"
+    if has_edge_harness_anchor(comb):
+        return True
+    scope_class, _ = LexicalStackGate.classify(comb)
+    if scope_class == "REPO_LOCAL":
+        return False
+    return bool(_GENUINE_WSL_RELAY_ERROR_RE.search(comb))
 
 
 def _is_harness_signal(sig: Any) -> bool:
-    if isinstance(sig, ToolFrictionSignal):
-        err_type = str(getattr(sig, "error_type", "")).lower()
-        if err_type in ("task_killed", "background_hang"):
-            return True
-        comb = f"{sig.command_or_args} {sig.error_output} {sig.tool_name} {err_type}".lower()
-        return any(kw in comb for kw in HARNESS_KEYWORDS)
     if isinstance(sig, StationEscapeSignal):
-        comb = f"{sig.description} {sig.evidence} {sig.station_role}".lower()
-        return any(kw in comb for kw in HARNESS_KEYWORDS)
+        return True
+    if isinstance(sig, ToolFrictionSignal):
+        return _is_friction_harness_signal(sig)
     return False
 
 

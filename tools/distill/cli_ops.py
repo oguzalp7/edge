@@ -96,6 +96,7 @@ def _cmd_inbox_prune(args: argparse.Namespace, inbox: FactoryInbox) -> int:
     res = inbox.prune(
         drop_exit_zero=not getattr(args, "no_drop_exit_zero", False),
         drop_benign_tools=not getattr(args, "no_drop_benign_tools", False),
+        drop_project_stack=getattr(args, "drop_project_stack", False),
         resolved_only=getattr(args, "resolved_only", False),
         max_age_days=getattr(args, "max_age_days", None),
         project=getattr(args, "project", None),
@@ -109,11 +110,28 @@ def _cmd_inbox_prune(args: argparse.Namespace, inbox: FactoryInbox) -> int:
     return 0
 
 
+def _cmd_inbox_resolve(args: argparse.Namespace, inbox: FactoryInbox) -> int:
+    res = inbox.resolve_signals(
+        signal_ids=getattr(args, "signal_ids", None),
+        project=getattr(args, "project", None),
+        resolve_all=getattr(args, "resolve_all", False),
+        dry_run=getattr(args, "dry_run", False),
+    )
+    if getattr(args, "format", "human") == "json":
+        print(json.dumps(res, indent=2))
+    else:
+        tag = "[DRY-RUN] " if res["dry_run"] else ""
+        print(f"{tag}Resolved {res['resolved']} signal(s) ({res['remaining_pending']} pending remaining)")
+    return 0
+
+
 def cmd_inbox(args: argparse.Namespace) -> int:
-    """List, prune, or clear factory inbox signals."""
+    """List, prune, resolve, or clear factory inbox signals."""
     action, inbox = getattr(args, "action", None) or "list", FactoryInbox()
     if action == "prune":
         return _cmd_inbox_prune(args, inbox)
+    if action == "resolve":
+        return _cmd_inbox_resolve(args, inbox)
     if action == "clear":
         inbox.clear()
         print("Cleared factory inbox")
