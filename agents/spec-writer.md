@@ -25,7 +25,7 @@ The Spec Writer transforms raw user stories into INVEST-compliant engineering sp
    - Invariant: Never complete station sign-off until visual approval is confirmed.
 6. **Domain Context Anchor & Strategic Forking Root:**
    - Author specifications to serve as authoritative domain context roots for downstream `fork` cherry-picking by `examiner` (`fork: "spec_writer"`) or N-Spec variant workers.
-   - Operates with default `model: "flash"` for quota conservation.
+   - Dispatches via unified `swarm` transport using the active-tier Neon SSOT model resolved from `tools/brigade/station_models.json` (no hardcoded legacy flash default).
 
 ### Distilled Invariant (CAND-f6ec69fc)
 - **Shared Primitive & Existing Action Audit:** Audit codebase for existing shared primitives, utilities, and controllers before specifying new ones; explicitly mandate reuse in the spec and forbid duplicating view markup, validation helpers, or controllers.

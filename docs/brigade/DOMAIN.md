@@ -21,10 +21,22 @@
 
 ```mermaid
 stateDiagram-v2
-  [*] --> RED_TEST
+  [*] --> IDLE
+  IDLE --> TRIAGE
+  TRIAGE --> SURGERY
+  IDLE --> RED_TEST
   RED_TEST --> SURGERY
   SURGERY --> VERIFY
   VERIFY --> GATE
+  GATE --> QA
   GATE --> REVIEW
+  QA --> REVIEW
+  QA --> POLISH
+  REVIEW --> POLISH
   REVIEW --> STAGING
+  POLISH --> GATE
+  STAGING --> COMPLETED
+  STAGING --> AWAITING_MERGE
+  COMPLETED --> IDLE
+  AWAITING_MERGE --> IDLE
 ```

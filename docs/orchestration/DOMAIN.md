@@ -10,6 +10,8 @@
 - **[INV-ORCH-ELEPHANT-REUSE]** Persistent elephant stations (`SPEC_WRITER`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER`) reuse active non-stale sessions in the green token zone via Swarm board messaging instead of spawning duplicates, while honoring stale-TTL recovery, saturation replacement, and explicit shard fan-out exemptions.
 - **[INV-ORCH-GOLDFISH-FRESH]** Ephemeral goldfish stations (`SPEC_CRITIC`, `EXAMINER`) always start with zero coder or surgeon history (`ROTATED` prior records) to eliminate confirmation bias.
 - **[INV-ORCH-PARENT-SPEC-SSOT]** Parent specification issues serve as the single source of truth for vertical slice intake and review, while legacy file-based backlog trackers remain soft-deprecated.
+- **[INV-ORCH-CLI-OWNERSHIP]** Role-scoped Brigade CLI ownership restricts each station role to its authorized lifecycle subcommands so non-owning roles cannot mutate state machines or invoke premature delivery commands.
+- **[INV-ORCH-NO-SWARM-DAEMONS]** Persistent `narrator` and `monitor` daemon workers are strictly banned on the Swarm board so multi-agent collaboration remains bounded, relay-driven, and deterministic.
 
 ## Adopted Patterns
 - **[PAT-ORCH-ZERO-HANDOFF]** The orchestrator delegates all code inspection and editing to canonical stations while keeping Phase 0 glossary alignment and intake in the green zone.
