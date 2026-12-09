@@ -32,6 +32,8 @@ def _isolate_guard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(tmp_path / "edge_tier.json"))
     monkeypatch.delenv("EDGE_AFK", raising=False)
     monkeypatch.delenv("EDGE_AFK_MODE", raising=False)
+    # CLI guard tests exercise POSIX compound syntax (&&, ||, grep) independently of Windows PS 5.1 guard.
+    monkeypatch.setattr("tools.common.env.detect_os_mode", lambda: "linux")
 
 
 def _eval_cmd(role: str, command: str, *, key: str = "CommandLine", tool: str = "run_command") -> dict:

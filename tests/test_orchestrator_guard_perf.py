@@ -150,6 +150,7 @@ def test_cli_guard_allow_and_deny_under_50ms(
     monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(tmp_path / "edge_tier.json"))
     monkeypatch.delenv("EDGE_AFK", raising=False)
     monkeypatch.delenv("EDGE_AFK_MODE", raising=False)
+    monkeypatch.setattr("tools.common.env.detect_os_mode", lambda: "linux")
     monkeypatch.setattr(guard, "detect_session_role", lambda _p: ("CODER", "test"))
     monkeypatch.setattr(
         subprocess,
