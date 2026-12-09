@@ -50,8 +50,8 @@ Target Diff: `git diff {base_branch}..HEAD`
 REVIEW SOURCES:
 1. `coding_standards.md` in repository root.
 2. Fowler Code Smell Baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Message Chains, Middle Man).
-3. Architectural Specification (`skills/edge-core-refactor/SKILL.md` or `edge-ui-refactor/SKILL.md` or `.edge/specs/`).
-4. Physical Execution Evidence: `tools/gate.py` status, `.edge/qa/visual/{slug}-diff.png` (if `track == "ui"`), `.edge/qa/proofs/{slug}.json` + screenshots + `db_crosscheck`, and `.lavish/` contracts.
+3. Authoritative Specification: Brain Artifact or `.edge/cache/issues/` (primary GitHub-first SSOT) ahead of legacy `.edge/specs/` or `skills/edge-*-refactor/SKILL.md`.
+4. Physical Execution Evidence & Anti-Slop Hygiene: `tools/gate.py` status, `.edge/qa/visual/{slug}-diff.png` (if `track == "ui"`), `.edge/qa/proofs/{slug}.json` + `db_crosscheck`, omit-empty artifact compliance, and `### 1-Minute Briefing` PR hygiene.
 
 TICKET CONTEXT:
 - Ticket ID: {ticket.ticket_id}

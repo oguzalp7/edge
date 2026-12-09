@@ -1,7 +1,7 @@
 # Domain: orchestration
 
 - **Owner / DRI:** @edge-orchestration
-- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`, `p2p-swarm-relay`
+- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`, `p2p-swarm-relay`, `artifact-approval-gate`
 
 ## Living Invariants
 - **[INV-ORCH-HOOK-LATENCY]** Orchestrator guards execute deterministically without model calls and block direct orchestrator source or test edits.
@@ -17,6 +17,7 @@
 - **[PAT-ORCH-ZERO-HANDOFF]** The orchestrator delegates all code inspection and editing to canonical stations while keeping Phase 0 glossary alignment and intake in the green zone.
 - **[PAT-ORCH-STRATEGIC-FORK]** Reviewers (`EXAMINER`) inherit domain vocabulary from `SPEC_WRITER` or `RESEARCHER`, never from `CODER` or `SURGEON`.
 - **[PAT-ORCH-NATIVE-DISPATCH]** Station critique and review routing normalize execution model enums and dispatch via unified `swarm` transport across both `pro` and `ultra` tiers with active-tier SSOT preload and per-tier local overrides.
+- **[PAT-ORCH-ARTIFACT-APPROVAL]** Specification intake folds peer critic feedback into a single artifact and requires explicit human approval before publishing parent or child tracker issues, preventing unapproved or duplicate disk spec clutter.
 
 ```mermaid
 flowchart LR
