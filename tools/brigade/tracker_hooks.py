@@ -74,7 +74,10 @@ def preflight_ticket_tracker(
     if getattr(ticket, "issue_number", None) is None:
         return
     eff_offline = bool(offline or getattr(ticket, "tracker_offline", False))
-    resolve_backend(repo_path, offline=eff_offline)
+    backend = resolve_backend(repo_path, offline=eff_offline)
+    verify_fn = getattr(backend, "verify_auth", None)
+    if callable(verify_fn):
+        verify_fn()
 
 
 def complete_ticket_tracker_issue(

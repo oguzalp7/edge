@@ -3,22 +3,17 @@
 from datetime import datetime, timezone
 from typing import Tuple, Dict, Any, Optional, List, Set
 import json
+import os
 
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
+from tools.common.fs import atomic_write_json
 
 
 class FsmPauseResumeMixin:
     """Mixin providing pause_resume operations for BrigadeFSM."""
 
     def _write_checkpoint_atomic(self, checkpoint: Checkpoint) -> None:
-        self.checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = self.checkpoint_file.with_suffix(".tmp")
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(checkpoint.to_dict(), f, indent=2, ensure_ascii=False)
-        if tmp_file.exists():
-            if self.checkpoint_file.exists():
-                self.checkpoint_file.unlink()
-            tmp_file.rename(self.checkpoint_file)
+        atomic_write_json(self.checkpoint_file, checkpoint.to_dict())
 
     def pause(self, reason: str = "MANUAL_PAUSE") -> Checkpoint:
         """Durable safe checkpoint pausing git state and active ticket."""
@@ -47,12 +42,10 @@ class FsmPauseResumeMixin:
         return checkpoint
 
     def _archive_checkpoint_file(self) -> None:
+        bak_file = self.checkpoint_file.with_suffix(".json.bak")
         try:
-            bak_file = self.checkpoint_file.with_suffix(".json.bak")
-            if bak_file.exists():
-                bak_file.unlink()
-            self.checkpoint_file.rename(bak_file)
-        except Exception:
+            os.replace(self.checkpoint_file, bak_file)
+        except OSError:
             if self.checkpoint_file.exists():
                 self.checkpoint_file.unlink()
 
