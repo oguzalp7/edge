@@ -50,7 +50,7 @@ def test_primary_model_succeeds(tmp_path: Path):
     with patch("tools.brigade.spec_critic.run_command") as mock_run:
         mock_run.return_value = (0, critique_text, "")
 
-        result = run_spec_critique(repo_dir, spec_file)
+        result = run_spec_critique(repo_dir, spec_file, native=False)
 
         assert result.success is True
         assert result.model_used == PRIMARY_CRITIC_MODEL
@@ -67,9 +67,10 @@ def test_primary_model_succeeds(tmp_path: Path):
         assert "slice-auth.md" in prompt_arg
         assert "# Slice Auth Specification" in prompt_arg
 
-        # Verify atomic report existence and metadata
-        report_file = repo_dir / ".edge" / "specs" / "slice-auth-critique.md"
+        # Verify atomic report existence under gitignored .edge/cache/critiques/ (never .edge/specs/)
+        report_file = repo_dir / ".edge" / "cache" / "critiques" / "slice-auth-critique.md"
         assert report_file.is_file()
+        assert not (repo_dir / ".edge" / "specs" / "slice-auth-critique.md").exists()
         assert str(report_file) == result.report_path
 
         report_content = report_file.read_text(encoding="utf-8")
@@ -80,7 +81,7 @@ def test_primary_model_succeeds(tmp_path: Path):
         assert "## 1. Paraphrase Check" in report_content
 
         # Verify no .tmp files exist
-        tmp_files = list((repo_dir / ".edge" / "specs").glob("*.tmp*"))
+        tmp_files = list((repo_dir / ".edge" / "cache" / "critiques").glob("*.tmp*"))
         assert len(tmp_files) == 0
 
 
@@ -117,7 +118,7 @@ def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
             (0, fallback_text, ""),
         ]
 
-        result = run_spec_critique(repo_dir, "slice-booking.md")
+        result = run_spec_critique(repo_dir, "slice-booking.md", native=False)
 
         assert result.success is True
         assert result.model_used == "gemini-4-neon-high"
@@ -137,9 +138,10 @@ def test_primary_quota_error_triggers_fallback_success(tmp_path: Path):
         assert call_2_cmd[1:4] == ["--model", "gemini-4-neon-high", "-p"]
         assert "slice-booking.md" in call_2_cmd[-1]
 
-        # Check persisted report
-        report_file = repo_dir / ".edge" / "specs" / "slice-booking-critique.md"
+        # Check persisted report under .edge/cache/critiques/ (never .edge/specs/)
+        report_file = repo_dir / ".edge" / "cache" / "critiques" / "slice-booking-critique.md"
         assert report_file.is_file()
+        assert not (repo_dir / ".edge" / "specs" / "slice-booking-critique.md").exists()
         content = report_file.read_text(encoding="utf-8")
         assert "- **Model:** gemini-4-neon-high" in content
         assert "- **Fallback Triggered:** True" in content
@@ -164,7 +166,7 @@ def test_primary_empty_stdout_triggers_fallback(tmp_path: Path):
             (0, fallback_text, ""),
         ]
 
-        result = run_spec_critique(repo_dir, "slice-empty.md")
+        result = run_spec_critique(repo_dir, "slice-empty.md", native=False)
 
         assert result.success is True
         assert result.model_used == "gemini-4-neon-high"
@@ -189,7 +191,7 @@ def test_both_primary_and_fallback_fail(tmp_path: Path):
             (1, "", "Fatal: model unavailable"),
         ]
 
-        result = run_spec_critique(repo_dir, spec_file)
+        result = run_spec_critique(repo_dir, spec_file, native=False)
 
         assert result.success is False
         assert result.fallback_triggered is True
@@ -197,12 +199,10 @@ def test_both_primary_and_fallback_fail(tmp_path: Path):
         assert result.report_path == ""
         assert "model unavailable" in result.error
 
-        specs_dir = repo_dir / ".edge" / "specs"
-        if specs_dir.exists():
-            reports = list(specs_dir.glob("*.md"))
-            assert len(reports) == 0
-            tmp_files = list(specs_dir.glob("*.tmp*"))
-            assert len(tmp_files) == 0
+        for out_dir in (repo_dir / ".edge" / "specs", repo_dir / ".edge" / "cache" / "critiques"):
+            if out_dir.exists():
+                assert len(list(out_dir.glob("*.md"))) == 0
+                assert len(list(out_dir.glob("*.tmp*"))) == 0
 
 
 def test_missing_spec_file_fails_immediately(tmp_path: Path):
@@ -298,14 +298,14 @@ def test_planning_mode_trap_stdout_triggers_fallback_and_prevents_corrupt_report
             (0, trap_msg, ""),
             (0, "## 1. Paraphrase Check\nFallback succeeded after planning mode trap.", ""),
         ]
-        res_ok = run_spec_critique(repo_dir, spec_file)
+        res_ok = run_spec_critique(repo_dir, spec_file, native=False)
         assert res_ok.success is True
         assert res_ok.fallback_triggered is True
         assert res_ok.model_used == FALLBACK_CRITIC_MODEL
         assert mock_run.call_count == 2
 
     # Clean up report before Case 2
-    report_file = repo_dir / ".edge" / "specs" / "slice-trap-critique.md"
+    report_file = repo_dir / ".edge" / "cache" / "critiques" / "slice-trap-critique.md"
     if report_file.exists():
         report_file.unlink()
 
@@ -315,7 +315,7 @@ def test_planning_mode_trap_stdout_triggers_fallback_and_prevents_corrupt_report
             (0, trap_msg, ""),
             (0, trap_msg, ""),
         ]
-        result = run_spec_critique(repo_dir, spec_file)
+        result = run_spec_critique(repo_dir, spec_file, native=False)
         assert result.success is True
         assert result.fallback_triggered is True
         assert result.dispatch_mode != "cli"

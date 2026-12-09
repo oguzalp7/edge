@@ -4,7 +4,7 @@ Unit Tests for Brigade Guard & Station Persistence Protocol.
 """
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import os
 import json
 import tempfile

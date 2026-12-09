@@ -212,11 +212,14 @@ def _write_cli_critique_report(
     post_comment: bool, model_used: str, fallback_triggered: bool, out: str,
 ) -> SpecCritiqueResult:
     from tools.common.fs import atomic_write_text, resolve_target_repo_root
+    from tools.tracker.cache import ensure_cache_gitignored
 
+    cache_root = resolve_target_repo_root(norm_repo)
     if issue_number is not None:
-        report_file = resolve_target_repo_root(norm_repo) / ".edge" / "cache" / "issues" / f"{int(issue_number)}-critique.md"
+        report_file = cache_root / ".edge" / "cache" / "issues" / f"{int(issue_number)}-critique.md"
     else:
-        report_file = norm_repo / ".edge" / "specs" / f"{resolved_spec.stem}-critique.md"
+        report_file = cache_root / ".edge" / "cache" / "critiques" / f"{resolved_spec.stem}-critique.md"
+    ensure_cache_gitignored(cache_root)
     try:
         rel_spec_path = resolved_spec.relative_to(norm_repo)
     except ValueError:
@@ -258,7 +261,7 @@ def run_spec_critique(
     issue_number: Optional[int] = None,
     offline: bool = False,
     post_comment: bool = True,
-    native: bool = False,
+    native: bool = True,
 ) -> SpecCritiqueResult:
     """Execute advisory critique via agy CLI or native Swarm/subagent dispatch."""
     norm_repo = normalize_target_path(repo_path)

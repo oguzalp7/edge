@@ -23,20 +23,18 @@ INPUT USER STORY:
 
 STATION DIRECTIVES:
 1. Ubiquitous Language: Identify core domain vocabulary and clarify any ambiguous terms.
-2. Plain English Summary: Condense the entire feature/epic into 3 to 4 crisp sentences.
-3. N-Spec Slicing: If the story contains multiple distinct capabilities (N-spec), decompose them into sequential, vertical micro-specs (DB -> API -> UI or UI -> API -> DB).
-4. Vertical Slice Invariant (Pocock/Dexter Horthy Doctrine):
+2. Plain English Summary & Density Budgets: Keep specs <= 150 lines, <= 1,000 words, <= 25-word table cells, and a crisp 1-line summary.
+3. Single Brain Artifact, P2P Critic Loop & Approval Gate:
+   - Draft the entire spec in ONE Brain Artifact (NEVER write new `.edge/specs/*.md` files).
+   - Run silent `spec_writer <-> spec_critic` P2P review and embed findings in a `<details>` Critic Audit block.
+   - Present the Brain Artifact with `RequestFeedback: true`; only AFTER human approval create GitHub `spec` + `ticket` issues (`gh-axi` -> `gh` -> `github-mcp-server`).
+4. Visual-First & Conditional Rules:
+   - Always include a File-Tree diff and `mermaid` workflow (`flowchart` or `stateDiagram-v2`).
+   - DB Only: Include `mermaid` `erDiagram` with FK blast radius only when DB schemas/migrations change.
+   - UI Only: Author `.lavish/<feature>.html` and run `lavish-axi` (`session_ended: true`) only when UI is touched; omit otherwise.
+5. Vertical Slice Invariant (Pocock/Dexter Horthy Doctrine):
    - A feature spec CANNOT leave any tier dangling. It must address data, core logic, API endpoints, and user touchpoints.
    - If UI was not mentioned by the human, DO NOT guess: flag the gap for user interview (/grill-me).
-5. Visual Approval Gate (lavish-axi Direct Ownership Loop):
-   - If UI is touched or visual components are introduced:
- a. Author an interactive prototype at `.lavish/<feature>.html` using the project design system per `coding_standards.md`. If the human asks for design alternatives, author multiple variants (e.g. `variant-a.html`, `variant-b.html` or tabbed switcher).
- b. Run `lavish-axi .lavish/<feature>.html` via WSL bash to spin up the local preview server and generate the active session URL.
- c. Extract the session URL from stdout (e.g. `http://127.0.0.1:4387/session/<id>`) and announce it: `🎨 Lavish Oturumu Başlatıldı: <url>`.
- d. Immediately enter the listening loop by running `lavish-axi poll .lavish/<feature>.html`.
- e. Iterative Review Loop: When the poll returns user feedback (`session_ended: false`), update `.lavish/<feature>.html` and/or the spec, call `lavish-axi poll .lavish/<feature>.html --agent-reply "Değişiklikler uygulandı, sayfayı yenileyebilirsiniz."` and continue polling.
- f. Sealing (Send & End): When the user clicks "Send & End" in the browser, the poll returns `session_ended: true`. Incorporate the final approved design into the spec and deliver the approved package to Orchestrator via `send_message`.
- g. Invariant: Never complete station execution or sign off on a spec until `session_ended: true` is confirmed by the human.
 
 ---
 

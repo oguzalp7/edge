@@ -9,6 +9,7 @@ from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_T
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
 from tools.brigade.stations import StationRegistry
 from tools.common import normalize_target_path, run_command
+from tools.common.fs import atomic_write_json
 
 
 class FsmCoreMixin:
@@ -40,16 +41,7 @@ class FsmCoreMixin:
     def save(self) -> None:
         """Atomically saves the state to .edge/brigade.json."""
         self.state.updated_at = datetime.now(timezone.utc).isoformat()
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        
-        tmp_file = self.state_file.with_suffix(".tmp")
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(self.state.to_dict(), f, indent=2, ensure_ascii=False)
-        
-        if tmp_file.exists() and self.state_file.exists():
-            self.state_file.unlink()
-        if tmp_file.exists():
-            tmp_file.rename(self.state_file)
+        atomic_write_json(self.state_file, self.state.to_dict())
 
     def _get_work_dir(self) -> Path:
         """

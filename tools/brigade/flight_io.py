@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
+from tools.common.fs import atomic_write_text
+
 
 def default_flight_data(ticket_id: str) -> Dict[str, Any]:
     """Return initial empty FlightRecorder state dictionary."""
@@ -42,14 +44,8 @@ def load_flight_data(json_file: Path, ticket_id: str) -> Dict[str, Any]:
 
 
 def atomic_write_text_file(target_path: Path, content: str) -> None:
-    """Atomically write UTF-8 text via sibling .tmp rename."""
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target_path.with_suffix(".tmp")
-    tmp_path.write_text(content, encoding="utf-8")
-    if tmp_path.exists():
-        if target_path.exists():
-            target_path.unlink()
-        tmp_path.rename(target_path)
+    """Atomically write UTF-8 text via sibling mkstemp and os.replace."""
+    atomic_write_text(target_path, content)
 
 
 def atomic_save_flight_json(json_file: Path, data: Dict[str, Any]) -> None:

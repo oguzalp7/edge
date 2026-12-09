@@ -207,7 +207,7 @@ def test_build_subagent_and_spec_critic_dispatch_directives(
     assert dir_p["name"] == "spec_critic"
     assert dir_p["model"] == "gemini-4-neon-high"
     assert prompt_p.is_file()
-    assert prompt_p == repo / ".edge" / "specs" / "auth-flow-critic-prompt.md"
+    assert prompt_p == repo / ".edge" / "cache" / "critiques" / "auth-flow-critic-prompt.md"
 
 
 def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
@@ -268,19 +268,19 @@ def test_run_spec_critique_native_flag_missing_agy_fallback_and_cli(
     # 2. Missing agy binary fallback when native=False & shutil.which("agy") is None
     monkeypatch.setattr(shutil, "which", lambda name: None if name == "agy" else "/usr/bin/git")
     monkeypatch.setattr(sc_mod, "run_command", lambda *a, **kw: (127, "", "agy: command not found"))
-    res_missing_agy = sc_mod.run_spec_critique(repo, spec_file)
+    res_missing_agy = sc_mod.run_spec_critique(repo, spec_file, native=False)
     assert res_missing_agy.success is True
     assert res_missing_agy.dispatch_mode == "native_swarm"
     assert isinstance(res_missing_agy.dispatch_directive, dict)
     assert res_missing_agy.dispatch_directive.get("model") == "gemini-4-neon-high"
 
-    # 3. Non-missing-binary error (e.g. Fatal: model unavailable) STILL fails cleanly even when agy not on PATH
+    # 3. Non-missing-binary error (e.g. Fatal: model unavailable) STILL fails cleanly when native=False
     monkeypatch.setattr(
         sc_mod,
         "run_command",
         lambda *a, **kw: (1, "", "Fatal: model unavailable"),
     )
-    res_model_err = sc_mod.run_spec_critique(repo, spec_file)
+    res_model_err = sc_mod.run_spec_critique(repo, spec_file, native=False)
     assert res_model_err.success is False
     assert "model unavailable" in (res_model_err.error or "")
 

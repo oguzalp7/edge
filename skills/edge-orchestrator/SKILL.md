@@ -54,6 +54,7 @@ suggested_skills:
      3. **Orta Zincir P2P Swarm Relay (`SWARM_RELAY`) & CLI Sahipliği (`cli_guard.py`):** Çalışan istasyonlar (örn. `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER`, `EXAMINER`) sıradaki istasyonu tahmin etmez; `brigade advance` çalıştırır ve basılan `SWARM_RELAY` `post_message` yönergesini uygular (`REVIEW` her zaman taze Goldfish `EXAMINER` için `@coordinator` hedefine yönlenir). `cli_guard.py` istasyonların yalnızca kendi izinli `brigade` alt komutlarını çalıştırmasını garanti eder.
      4. **Kanonik İstasyon Zorunluluğu (Ad-Hoc Rol Yasağı):** Asla `Database Operator`, `Quality Worker` gibi ad-hoc roller türetme. 8 Kanonik İstasyon (`SPEC_WRITER`, `SPEC_CRITIC`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `EXAMINER`, `QA_ENGINEER`) kullan. Teslimat ve entegrasyon deterministik CLI (`brigade finish-slice`) ile yürütülür.
    - **İş Akışı Zincirleri:**
+      - **Tek Artifact & İnsan Onay Kapısı:** `spec_writer <-> spec_critic` sessiz P2P eleştiri döngüsü tek bir Brain Artifact içinde `<details>` Critic Audit olarak birleştirilir ve `RequestFeedback: true` insan onayı olmadan GitHub `spec` + `ticket` oluşturulmaz (yeni `.edge/specs/*.md` dosyaları **asla** yazılmaz; GitHub erişimi `gh-axi -> gh -> github-mcp-server` sırasıyla düşer).
      - **Feature İşi:** `SPEC_WRITER` $\rightarrow$ `SPEC_CRITIC` (`brigade critique-spec --native` veya eksik `agy` fallback: hem Pro hem Ultra'da `native_swarm` `spec_critic`) $\rightarrow$ **[ISOLATED WORKTREE GATE]** (`brigade start-slice --track feature` ile `treehouse` birincil veya native `git worktree` fallback peşin kiralama & `RED_TEST`) $\rightarrow$ `SEAM_ARCHITECT` (Worktree'de Kırmızı Test + `brigade advance` $\rightarrow$ `SWARM_RELAY @coder`) $\rightarrow$ `CODER` (Worktree'de Yeşil Test + `brigade advance` $\rightarrow$ `SWARM_RELAY @coordinator`) $\rightarrow$ `GATE` (`tools/gate.py` + UI `diff_image.py`) $\rightarrow$ `[QA_ENGINEER]` (`ProofVerifier` Makbuzu + `brigade advance` $\rightarrow$ `SWARM_RELAY @coordinator`) $\rightarrow$ `EXAMINER` (3-Eksenli Kanıt Odaklı İnceleme + `brigade seal-review` + `brigade advance`) $\rightarrow$ Deterministik Teslimat (`brigade finish-slice` ile birleştirme, worktree temizliği, şartname arşivleme, `/edge-drift` denetimi, `brigade prepare-ship`).
      - **Refactor İşi:** **[ISOLATED WORKTREE GATE]** $\rightarrow$ `SURGEON` (Worktree'de Cerrahi; Swarm paralel dalında Antigravity `workspace="share"`/`"branch"`) $\rightarrow$ `GATE` (`tools/gate.py` + `ui` izinde `diff_image.py <= 0.15%`) $\rightarrow$ `[QA_ENGINEER]` $\rightarrow$ `EXAMINER` (3-Eksenli İnceleme + `brigade seal-review`) $\rightarrow$ Deterministik Teslimat (`brigade finish-slice`).
      - **Bug-Fix İşi:** `RESEARCHER` (RCA) $\rightarrow$ `SEAM_ARCHITECT` (Karakterizasyon Testi) $\rightarrow$ **[ISOLATED WORKTREE GATE]** $\rightarrow$ `CODER` $\rightarrow$ `GATE` $\rightarrow$ `[QA_ENGINEER]` $\rightarrow$ `EXAMINER` (`brigade seal-review`) $\rightarrow$ Deterministik Teslimat (`brigade finish-slice`).
@@ -61,7 +62,7 @@ suggested_skills:
      - **Zorunlu Worktree Temizliği:** `finish-slice` ve `abort` (`edge/aborted/...` commit koruma) iş bitiminde worktree'yi temizler; yetim dizinler `brigade worktree <repo_path> --action prune` ile süpürülür.
 
 5. **Bağlam Isısı & Güvenli Duraklatma (Context Heat Sentinel):**
-   - 🟢 **YEŞİL BÖLGE (< 45k token, `GREEN_HEAT_THRESHOLD = 45,000`):** Görüşmeler ve biletlemeler normal seyreder. Fil istasyonları `send_message` ile korunur.
+   - 🟢 **YEŞİL BÖLGE (< 45k token, `GREEN_HEAT_THRESHOLD = 45,000`):** Görüşmeler ve biletlemeler normal seyreder. Fil istasyonları `post_message(text="@{handle} ...")` ile korunur.
    - 🟡 **SARI BÖLGE (45k - 75k token, `45,000 <= tokens < 75,000`):** Yeni bilet alımı durdurulur (`triage` dondurulur). Aktif iş biter bitmez checkpoint atılır (`python tools/brigade/cli.py pause`).
    - 🔴 **KIRMIZI BÖLGE (>= 75k token, `YELLOW_HEAT_THRESHOLD = 75,000`):** Acil durum dondurması. Mevcut durum `.edge/checkpoint.json`'a yazılır ve taze oturuma devredilir (Zero-Amnesia Pickup).
 
@@ -73,12 +74,12 @@ suggested_skills:
 # 1. Brigade Durumunu İncele
 brigade status <repo_path>
 
-# 2. Kalıcı İstasyonları Kaydet (conversation_id ve opsiyonel --model ile, varsayılan: flash)
-brigade register <repo_path> --role spec_writer --conversation-id <id> --model flash
-brigade register <repo_path> --role seam_architect --conversation-id <id> --model flash
-brigade register <repo_path> --role coder --conversation-id <id> --model flash
-brigade register <repo_path> --role examiner --conversation-id <id> --model flash
-brigade register <repo_path> --role qa_engineer --conversation-id <id> --model flash
+# 2. Kalıcı İstasyonları Kaydet (aktif katman Neon/Hydrogen SSOT: tools/brigade/station_models.json; opsiyonel --model override)
+brigade register <repo_path> --role spec_writer --conversation-id <id>
+brigade register <repo_path> --role seam_architect --conversation-id <id>
+brigade register <repo_path> --role coder --conversation-id <id>
+brigade register <repo_path> --role examiner --conversation-id <id>
+brigade register <repo_path> --role qa_engineer --conversation-id <id> --model gemini-4-hydrogen-medium
 
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>
@@ -117,7 +118,7 @@ brigade pause <repo_path> --reason CONTEXT_LIMIT_YELLOW
 * ❌ **Asla Ana Çalışma Ağacında Kodlama / Cerrahi Yapma (Zero-Touch Primary Invariant):** Feature işlerinde `start-slice` ile worktree peşin kiralanır ve `RED_TEST` durumunda başlatılır. Kırmızı testler dahil tüm kodlama ve cerrahi izole worktree içinde icra edilir; ana repoda doğrudan üretim kodu değiştirmek KESİNLİKLE YASAKTIR.
 * ❌ **Asla Orkestratör Bağlamında Kod Üretme:** Cerrahiyi ve kodlamayı istasyon ajanlarına (`coder`, `surgeon`) bırak.
 * ❌ **Asla Orkestratör Bağlamında Üretim/Test Kodu Okuma:** Kod analizi için `RESEARCHER` istasyonunu sevk et. Orkestratör yalnızca `.edge/**`, `specs/**`, `coding_standards.md` ve artifact belgelerini okuyabilir.
-* ❌ **Asla Mükerrer İstasyon Ajanı Doğurma (Anti-Graveyard):** İlgili rolde aktif veya kayıtlı bir istasyon varsa `invoke_subagent` çağırma; `send_message(Recipient: <id>)` ile iletişimi sürdür.
+* ❌ **Asla Mükerrer İstasyon Ajanı Doğurma (Anti-Graveyard):** İlgili rolde aktif veya kayıtlı bir istasyon varsa `swarm(action="add")` çağırma; `post_message(text="@{handle} ...")` ile iletişimi sürdür.
 * ❌ **Asla Ad-Hoc Persona / Rol Türetme:** `Database Operator`, `Quality Worker` gibi keyfi roller açma; yalnızca 8 kanonik Brigade istasyonunu kullan.
 * ❌ **Asla UI'ı Onaysız Geçme:** `lavish-axi` prototipi insan tarafından onaylanmadan kodlama fazını başlatma.
 * ❌ **Asla Kırmızı Test Olmadan Coder'a İşi Verme:** `seam_architect` fail eden birim testi yazmadan kodlayıcı işe başlayamaz.

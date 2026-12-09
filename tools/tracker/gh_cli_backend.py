@@ -11,7 +11,7 @@ from typing import List, Optional, Sequence, Union
 
 from tools.common.paths import normalize_target_path
 from . import graphql
-from .backends import run_tracker_checked, temp_body_file
+from .backends import run_tracker_checked, temp_body_file, verify_remote_auth_cmd
 from .models import CANONICAL_LABELS, TrackerBackendKind, TrackerComment, TrackerError, TrackerIssue
 
 _ISSUE_NUM_RE = re.compile(r"(?:/issues/|#)(\d+)")
@@ -31,6 +31,10 @@ class GhCliBackend:
 
     def __init__(self, repo_path: Union[str, Path]) -> None:
         self.repo_path: Path = normalize_target_path(repo_path)
+
+    def verify_auth(self) -> None:
+        """Verify live `gh` CLI authentication before remote mutations."""
+        verify_remote_auth_cmd(["gh", "auth", "status"], self.repo_path, tool=self.kind, timeout=15)
 
     def ensure_labels(self) -> List[str]:
         """Idempotently ensure canonical tracker labels via `gh label create --force`."""

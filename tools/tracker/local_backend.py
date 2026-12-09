@@ -106,6 +106,10 @@ class LocalTrackerBackend:
             index.setdefault("issues", {})[str(issue.number)] = issue.to_dict()
         atomic_write_json(issues_dir / "index.json", index)
 
+    def verify_auth(self) -> None:
+        """No-op auth check for local filesystem backend (zero subprocesses)."""
+        return None
+
     def ensure_labels(self) -> List[str]:
         """Idempotently persist canonical labels into `.edge/issues/index.json`."""
         with self._locked() as issues_dir:

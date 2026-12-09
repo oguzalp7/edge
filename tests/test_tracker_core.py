@@ -141,6 +141,8 @@ def _patch_which(monkeypatch: pytest.MonkeyPatch, available: Set[str]) -> None:
 class TestTrackerModels:
     def test_canonical_labels_taxonomy_and_hex_colors(self) -> None:
         expected = {
+            "spec",
+            "ticket",
             "type:frontier",
             "spec:draft",
             "spec:approved",

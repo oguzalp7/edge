@@ -7,21 +7,32 @@ from tools.brigade.ship.models import RealizationAudit, SpecDigest, SpecShipPlan
 from tools.brigade.ship.paths import _is_evidence_artifact_path, _normalize_display_path
 from tools.brigade.ship.realization_intent import _build_file_tree_diff, _classify_audit_files
 
-def _collect_proof_evidence_text(verified_proofs: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
-    checklist_items: List[str] = []
-    action_items: List[str] = []
-    for p in verified_proofs:
-        dc = p.get("directives_checklist")
-        if isinstance(dc, dict):
-            checklist_items.extend(f"{k}: {v}" for k, v in dc.items())
-        elif isinstance(dc, list):
-            checklist_items.extend(str(item) for item in dc)
-        action_items.extend(str(a) for a in p.get("user_actions_executed", []) or [])
-        action_items.extend(str(u) for u in p.get("visited_urls", []) or [])
-        db_cc = p.get("db_crosscheck")
-        if isinstance(db_cc, dict):
-            action_items.extend(str(k) for k in db_cc.keys())
-    return checklist_items, action_items
+
+def _proof_path(proof: Dict[str, Any]) -> str:
+    raw = str(proof.get("path") or "").strip()
+    if raw:
+        return raw.replace("\\", "/")
+    slug = str(proof.get("slug") or "proof").strip()
+    return f".edge/qa/proofs/{slug}.json"
+
+
+def _proof_checklist_haystack(proof: Dict[str, Any]) -> str:
+    dc = proof.get("directives_checklist")
+    if isinstance(dc, dict):
+        return "\n".join(f"{k}: {v}" for k, v in dc.items()).lower()
+    if isinstance(dc, list):
+        return "\n".join(str(item) for item in dc).lower()
+    return ""
+
+
+def _proof_action_haystack(proof: Dict[str, Any]) -> str:
+    parts: List[str] = []
+    parts.extend(str(a) for a in proof.get("user_actions_executed", []) or [])
+    parts.extend(str(u) for u in proof.get("visited_urls", []) or [])
+    db_cc = proof.get("db_crosscheck")
+    if isinstance(db_cc, dict):
+        parts.extend(str(k) for k in db_cc.keys())
+    return "\n".join(parts).lower()
 
 
 def _tokens_overlap(crit_id: str, exp_text: str, haystack: str) -> bool:
@@ -34,27 +45,71 @@ def _tokens_overlap(crit_id: str, exp_text: str, haystack: str) -> bool:
     return hits >= min(2, len(words))
 
 
+def _matching_proof_paths(
+    crit_id: str, exp: str, verified_proofs: List[Dict[str, Any]], use_actions: bool = False
+) -> List[str]:
+    paths: List[str] = []
+    for proof in verified_proofs:
+        hay = _proof_action_haystack(proof) if use_actions else _proof_checklist_haystack(proof)
+        if hay and _tokens_overlap(crit_id, exp, hay):
+            p_path = _proof_path(proof)
+            if p_path not in paths:
+                paths.append(p_path)
+        if len(paths) >= 2:
+            break
+    return paths
+
+
+def _matching_code_paths(crit_id: str, exp: str, candidate_paths: List[str]) -> List[str]:
+    words = [w for w in re.findall(r"[a-z0-9]{4,}", exp.lower())]
+    scored: List[Tuple[int, str]] = []
+    for path in candidate_paths:
+        low = path.lower()
+        score = (2 if crit_id.lower() in low else 0) + sum(1 for w in words if w in low)
+        if score > 0:
+            scored.append((score, path))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    chosen = [path for _, path in scored[:2]]
+    if chosen:
+        return chosen
+    return candidate_paths[:2]
+
+
+def _format_cited_paths(paths: List[str]) -> str:
+    return ", ".join(f"`{p}`" for p in paths[:2])
+
+
+def _match_proof_row(
+    cid: str, exp: str, verified_proofs: List[Dict[str, Any]]
+) -> Optional[Dict[str, str]]:
+    for use_actions in (False, True):
+        paths = _matching_proof_paths(cid, exp, verified_proofs, use_actions=use_actions)
+        if paths:
+            return {"id": cid, "expectation": exp, "status": "✅ Verified", "evidence": _format_cited_paths(paths)}
+    return None
+
+
 def _evaluate_single_criterion(
     crit: Dict[str, str],
-    checklist_items: List[str],
-    action_items: List[str],
+    verified_proofs: List[Dict[str, Any]],
+    candidate_paths: List[str],
     code_haystack: str,
     has_pass_seal: bool,
-    has_realized: bool,
+    examiner_paths: List[str],
 ) -> Dict[str, str]:
     cid = crit["id"]
     exp = crit.get("expectation") or crit.get("title") or cid
-    chk_hay = "\n".join(checklist_items).lower()
-    act_hay = "\n".join(action_items).lower()
-    if _tokens_overlap(cid, exp, chk_hay):
-        return {"id": cid, "expectation": exp, "status": "✅ Verified", "evidence": "QA directives_checklist"}
-    if _tokens_overlap(cid, exp, act_hay):
-        return {"id": cid, "expectation": exp, "status": "✅ Verified", "evidence": "QA action / route / DB cross-check"}
-    if has_pass_seal and has_realized:
-        return {"id": cid, "expectation": exp, "status": "✅ Verified", "evidence": "Examiner PASS seal & realized files"}
-    if _tokens_overlap(cid, exp, code_haystack) or has_pass_seal:
-        return {"id": cid, "expectation": exp, "status": "☑️ Implemented", "evidence": "Diff / code realization"}
-    return {"id": cid, "expectation": exp, "status": "⚠️ Unverified", "evidence": "No matching proof or code trace"}
+    proof_row = _match_proof_row(cid, exp, verified_proofs)
+    if proof_row is not None:
+        return proof_row
+    seal_paths = examiner_paths or candidate_paths
+    if has_pass_seal and seal_paths:
+        cited = _matching_code_paths(cid, exp, seal_paths)
+        return {"id": cid, "expectation": exp, "status": "✅ Verified", "evidence": _format_cited_paths(cited)}
+    if _tokens_overlap(cid, exp, code_haystack) and candidate_paths:
+        cited = _matching_code_paths(cid, exp, candidate_paths)
+        return {"id": cid, "expectation": exp, "status": "☑️ Implemented", "evidence": _format_cited_paths(cited)}
+    return {"id": cid, "expectation": exp, "status": "⚠️ Unverified", "evidence": "Unverified — check diff"}
 
 
 def _build_criteria_rows(
@@ -66,14 +121,21 @@ def _build_criteria_rows(
 ) -> List[Dict[str, str]]:
     if not digest or not digest.acceptance_criteria:
         return []
-    checklist_items, action_items = _collect_proof_evidence_text(plan.verified_proofs)
     has_pass = bool(examiner_receipt and str(examiner_receipt.get("verdict") or "").upper() == "PASS")
-    code_parts = [*actual_code_files, *(f"{c.kind} {c.symbol}" for c in plan.index_changes)]
+    candidate_paths = realized_files or actual_code_files
+    examiner_paths = [
+        _normalize_display_path(str(p)).lstrip("/")
+        for p in (examiner_receipt.get("evidence_reviewed") or [])
+        if str(p).strip()
+    ] if examiner_receipt else []
+    code_parts = [*candidate_paths, *(f"{c.kind} {c.symbol}" for c in plan.index_changes)]
     if examiner_receipt:
         code_parts.append(str(examiner_receipt.get("summary") or ""))
     code_haystack = "\n".join(code_parts).lower()
     return [
-        _evaluate_single_criterion(c, checklist_items, action_items, code_haystack, has_pass, bool(realized_files))
+        _evaluate_single_criterion(
+            c, plan.verified_proofs, candidate_paths, code_haystack, has_pass, examiner_paths
+        )
         for c in digest.acceptance_criteria
     ]
 

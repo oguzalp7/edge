@@ -314,7 +314,7 @@ def test_f2c_spec_critic_timeout_and_auth_fallback_to_native_single_attempt(
         return cli_return
 
     monkeypatch.setattr(spec_critic_mod, "run_command", fake_run)
-    result = spec_critic_mod.run_spec_critique(repo, spec_file)
+    result = spec_critic_mod.run_spec_critique(repo, spec_file, native=False)
 
     assert result.success is True
     assert result.fallback_triggered is True
@@ -336,13 +336,14 @@ def test_f2c_spec_critic_planning_trap_falls_back_to_native_even_with_agy_presen
     trap_stdout = "Planning mode is on, but your request was only '-'"
     monkeypatch.setattr(spec_critic_mod, "run_command", lambda *_a, **_kw: (0, trap_stdout, ""))
 
-    result = spec_critic_mod.run_spec_critique(repo, spec_file)
+    result = spec_critic_mod.run_spec_critique(repo, spec_file, native=False)
 
     assert result.success is True
     assert result.fallback_triggered is True
     assert result.dispatch_mode != "cli"
     assert isinstance(result.dispatch_directive, dict) and bool(result.dispatch_directive)
     assert not (repo / ".edge" / "specs" / "trap-spec-critique.md").exists()
+    assert not (repo / ".edge" / "cache" / "critiques" / "trap-spec-critique.md").exists()
 
 
 def test_f2c_spec_critic_generic_cli_error_still_fails(
@@ -357,7 +358,7 @@ def test_f2c_spec_critic_generic_cli_error_still_fails(
     monkeypatch.setattr(shutil, "which", lambda _name: "/usr/local/bin/agy")
     monkeypatch.setattr(spec_critic_mod, "run_command", lambda *_a, **_kw: (1, "", "unknown flag --bogus"))
 
-    result = spec_critic_mod.run_spec_critique(repo, spec_file)
+    result = spec_critic_mod.run_spec_critique(repo, spec_file, native=False)
 
     assert result.success is False
     assert result.dispatch_mode == "cli"

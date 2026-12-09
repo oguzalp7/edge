@@ -126,11 +126,14 @@ class DriftStateStore:
         doc_path: str,
         tracked_paths: List[str],
     ) -> DomainDriftRecord:
+        if not isinstance(sha, str) or not sha.strip():
+            raise ValueError("Cannot update drift state with empty commit SHA (INV-DRIFT-NO-FAKE-CLEAN)")
+        clean_sha = sha.strip()
         now_iso = datetime.now(timezone.utc).isoformat()
         rec = DomainDriftRecord(
             domain=domain,
             doc_path=doc_path,
-            last_checked_sha=sha,
+            last_checked_sha=clean_sha,
             last_checked_at=now_iso,
             tracked_paths=tracked_paths,
         )

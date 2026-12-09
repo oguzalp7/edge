@@ -50,3 +50,12 @@ Before finalizing any document or briefing:
 1. Run `rg`, `wc -l`, or `python3 tools/drift/cli.py check . --ontology-only` to verify every file path, line count, and test count cited.
 2. Confirm `CONTEXT.md` `## Domain Map` owns domain globs (`0` `GLOB_MISMATCH` warnings) and `DOMAIN.md` triggers `0` `CODE_LEAK_IN_DOMAIN_DOC` errors.
 3. Confirm `@concepts` and `@invariants` header tags in code/tests populate `invariant_index` cleanly without unknown references.
+
+---
+
+## 5. Visual-First 30-60s Spec Density Budgets
+
+- **Hard Caps:** Keep specifications `<= 150` lines, `<= 1,000` words total, and `<= 25`-word table cells.
+- **Mandatory Visuals:** Lead with a `<= 8`-line `### 1-Minute Briefing`, a File-Tree diff, and a `mermaid` workflow (`flowchart` or `stateDiagram-v2`).
+- **Conditional Visuals:** Include `mermaid` `erDiagram` with FK blast radius **DB only**, and Lavish UI prototypes **UI only** (omit when untouched).
+- **Single Brain Artifact & Gate:** Fold `spec_writer <-> spec_critic` feedback into one `<details>` Critic Audit inside the Brain Artifact and gate GitHub issue creation behind `RequestFeedback: true` (zero `.edge/specs/*.md` clutter).

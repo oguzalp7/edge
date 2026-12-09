@@ -17,6 +17,7 @@ if str(root_dir) not in sys.path:
 
 from tools.common.paths import normalize_target_path
 from tools.drift.models import (
+    DriftCheckResult,
     DriftStateStore,
     OntologyReport,
     parse_canonical_domain_doc,
@@ -197,27 +198,17 @@ def _print_ontology_report(report: OntologyReport) -> None:
         print(f"  {icon} [{issue.severity}] {issue.code} ({issue.file_path}): {issue.detail}")
 
 
-def _cmd_check(args: argparse.Namespace) -> int:
-    norm_repo = normalize_target_path(args.repo)
-    if args.mark_clean:
-        return _cmd_mark_clean(norm_repo, args.mark_clean)
-
-    ontology_report = validate_ontology(norm_repo)
-    _print_ontology_report(ontology_report)
-    if args.ontology_only:
-        return 1 if ontology_report.has_errors else 0
-
-    results = check_drift(norm_repo, model=args.model)
-    has_failure = ontology_report.has_errors
-
+def _print_drift_results(norm_repo: Path, results: List[DriftCheckResult]) -> bool:
     print(f"\n🛡️ Edge Domain Drift Check: {norm_repo}")
     print("-" * 70)
     if not results:
         print("No domain contracts found under docs/*/DOMAIN.md or docs/domains/*.md.")
-        return 1 if has_failure else 0
+        return False
 
+    status_icons = {"CLEAN": "✅", "UNTRACKED": "⚠️"}
+    has_failure = False
     for r in results:
-        status_icon = "✅" if r.status == "CLEAN" else "⚠️" if r.status == "UNTRACKED" else "❌"
+        status_icon = status_icons.get(r.status, "❌")
         llm_indicator = "⚡(LLM)" if r.llm_invoked else "🔒(Zero-Token)"
         print(f"{status_icon} [{r.status}] {r.domain} | {llm_indicator} | {r.summary}")
         if r.status in ("DRIFT_DETECTED", "ERROR"):
@@ -231,6 +222,23 @@ def _cmd_check(args: argparse.Namespace) -> int:
     print("-" * 70)
     report_path = norm_repo / ".edge" / "drift" / "latest-drift-report.md"
     print(f"Detailed report saved to: {report_path}\n")
+    return has_failure
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    norm_repo = normalize_target_path(args.repo)
+    if args.mark_clean:
+        return _cmd_mark_clean(norm_repo, args.mark_clean)
+
+    ontology_report = validate_ontology(norm_repo)
+    _print_ontology_report(ontology_report)
+    if args.ontology_only:
+        return 1 if ontology_report.has_errors else 0
+    if ontology_report.has_errors:
+        return 1
+
+    results = check_drift(norm_repo, model=args.model)
+    has_failure = _print_drift_results(norm_repo, results)
     return 1 if has_failure else 0
 
 

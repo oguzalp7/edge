@@ -32,10 +32,15 @@ class FlightRecorder:
         self.md_file = self.storage_dir / f"{self.ticket_id}-learnings.md"
         self.data = load_flight_data(self.json_file, self.ticket_id)
 
+    def _has_learnings_content(self) -> bool:
+        keys = ("dead_ends", "escalations", "attempts", "guard_failures", "review_findings")
+        return any(bool(self.data.get(k)) for k in keys)
+
     def save(self) -> None:
-        """Atomically save JSON state and synchronize the Markdown living report."""
+        """Atomically save JSON state and synchronize Markdown only when findings exist."""
         atomic_save_flight_json(self.json_file, self.data)
-        self._render_markdown()
+        if self._has_learnings_content():
+            self._render_markdown()
 
     def load(self) -> Dict[str, Any]:
         """Return loaded flight recorder state dictionary."""

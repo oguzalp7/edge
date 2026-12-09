@@ -1,7 +1,7 @@
 # Domain: brigade
 
 - **Owner / DRI:** @edge-brigade
-- **Concepts:** `zero-touch-worktree`, `native-worktree-fallback`, `exit-code-fsm`, `atomic-state-store`, `bounded-navigation`, `github-issues-ssot`, `fail-fast-tracker-auth`, `ephemeral-spec-cache`, `cross-os-runtime-env`, `doctor-preflight`, `cross-os-visual-bridge`, `cross-os-cli-entrypoints`, `p2p-swarm-relay`
+- **Concepts:** `zero-touch-worktree`, `native-worktree-fallback`, `exit-code-fsm`, `atomic-state-store`, `bounded-navigation`, `github-issues-ssot`, `fail-fast-tracker-auth`, `ephemeral-spec-cache`, `cross-os-runtime-env`, `doctor-preflight`, `cross-os-visual-bridge`, `cross-os-cli-entrypoints`, `p2p-swarm-relay`, `omit-empty-artifacts`
 
 ## Living Invariants
 - **[INV-BRIGADE-ZERO-TOUCH-TREE]** Production code and test edits occur exclusively inside an isolated leased worktree, never in the primary working tree.
@@ -11,6 +11,7 @@
 - **[INV-BRIGADE-FAIL-FAST-AUTH]** Remote tracker operations fail fast before git merges when authentication or binaries are missing, while post-merge issue closure degrades with warnings so state machines never split-brain.
 - **[INV-BRIGADE-CROSS-OS-ENV]** Host platform detection, guest path translation, and shared runtime state resolution rely purely on standard-library primitives without hardcoded user or distribution defaults.
 - **[INV-BRIGADE-WORKTREE-CLEANUP]** Native worktrees resolve outside the target repository, guard branch deletion by ancestry, preserve aborted commits on abort recovery branches, and support deterministic orphan pruning.
+- **[INV-BRIGADE-OMIT-EMPTY]** Flight recording omits empty learnings documents whenever no dead-end, escalation, attempt, guard failure, or review finding exists.
 
 ## Adopted Patterns
 - **[PAT-BRIGADE-EXITCODE-FSM]** Every state transition advances strictly via deterministic exit codes across verification gates.
@@ -21,10 +22,22 @@
 
 ```mermaid
 stateDiagram-v2
-  [*] --> RED_TEST
+  [*] --> IDLE
+  IDLE --> TRIAGE
+  TRIAGE --> SURGERY
+  IDLE --> RED_TEST
   RED_TEST --> SURGERY
   SURGERY --> VERIFY
   VERIFY --> GATE
+  GATE --> QA
   GATE --> REVIEW
+  QA --> REVIEW
+  QA --> POLISH
+  REVIEW --> POLISH
   REVIEW --> STAGING
+  POLISH --> GATE
+  STAGING --> COMPLETED
+  STAGING --> AWAITING_MERGE
+  COMPLETED --> IDLE
+  AWAITING_MERGE --> IDLE
 ```

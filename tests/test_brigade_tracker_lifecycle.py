@@ -16,6 +16,7 @@ Covers `.edge/specs/brigade-tracker-lifecycle.md`:
 
 import ast
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -684,26 +685,34 @@ class TestSpecCriticAndQaFrontier:
         with redirect_stdout(io.StringIO()):
             assert brigade_cli.main() == 1
 
-        # --issue 1 -> caches, writes .edge/cache/issues/1-critique.md, posts comment on #1
-        monkeypatch.setattr(sys, "argv", ["brigade", "critique-spec", str(repo), "--issue", str(issue1.number), "--offline"])
-        with redirect_stdout(io.StringIO()):
+        # Default CLI critique-spec --issue 1 --offline -> caches issue and dispatches native_swarm prompt
+        buf_cli = io.StringIO()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["brigade", "critique-spec", str(repo), "--issue", str(issue1.number), "--offline", "--json"],
+        )
+        with redirect_stdout(buf_cli):
             rc1 = brigade_cli.main()
         assert rc1 == 0
+        cli_payload = json.loads(buf_cli.getvalue())
+        assert cli_payload["dispatch_mode"] == "native_swarm"
         assert (repo / ".edge" / "cache" / "issues" / f"{issue1.number}.md").is_file()
+        assert (repo / ".edge" / "cache" / "issues" / f"{issue1.number}-critic-prompt.md").is_file()
+
+        # Explicit CLI fallback (native=False) -> writes .edge/cache/issues/1-critique.md & posts comment
+        res1 = spec_critic.run_spec_critique(repo, issue_number=issue1.number, offline=True, native=False)
+        assert res1.success is True
         crit_file1 = repo / ".edge" / "cache" / "issues" / f"{issue1.number}-critique.md"
         assert crit_file1.is_file()
         assert len(LocalTrackerBackend(repo).get_issue(issue1.number).comments) == 1
         assert "Critique looks clean." in LocalTrackerBackend(repo).get_issue(issue1.number).comments[0].body
 
-        # --no-post-comment -> writes report, skips comment on #2
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            ["brigade", "critique-spec", str(repo), "--issue", str(issue2.number), "--offline", "--no-post-comment"],
+        # post_comment=False -> writes report, skips comment on #2
+        res2 = spec_critic.run_spec_critique(
+            repo, issue_number=issue2.number, offline=True, post_comment=False, native=False
         )
-        with redirect_stdout(io.StringIO()):
-            rc2 = brigade_cli.main()
-        assert rc2 == 0
+        assert res2.success is True
         assert (repo / ".edge" / "cache" / "issues" / f"{issue2.number}-critique.md").is_file()
         assert LocalTrackerBackend(repo).get_issue(issue2.number).comments == []
 

@@ -54,15 +54,17 @@ def _render_drift_report(head_sha: str, results: List[DriftCheckResult]) -> str:
         llm_str = "Yes" if r.llm_invoked else "No"
         lines.append(f"| `{r.domain}` | `{r.status}` | {llm_str} | {len(r.changed_files)} | {r.summary} |")
 
-    lines.extend(["", "## Detailed Audit Findings", ""])
-    for r in results:
-        lines.extend([f"### Domain: `{r.domain}`", f"- **Status:** `{r.status}`", f"- **Summary:** {r.summary}"])
-        if r.changed_files:
-            lines.append("- **Tracked Changed Files:**")
-            lines.extend(f"  - `{f}`" for f in r.changed_files)
-        if r.findings_markdown:
-            lines.extend(["", "#### Findings:", r.findings_markdown.strip()])
-        lines.append("")
+    non_clean = [r for r in results if r.status != "CLEAN"]
+    if non_clean:
+        lines.extend(["", "## Detailed Audit Findings", ""])
+        for r in non_clean:
+            lines.extend([f"### Domain: `{r.domain}`", f"- **Status:** `{r.status}`", f"- **Summary:** {r.summary}"])
+            if r.changed_files:
+                lines.append("- **Tracked Changed Files:**")
+                lines.extend(f"  - `{f}`" for f in r.changed_files)
+            if r.findings_markdown:
+                lines.extend(["", "#### Findings:", r.findings_markdown.strip()])
+            lines.append("")
     return "\n".join(lines)
 
 
@@ -148,6 +150,14 @@ def _audit_single_contract(
         return DriftCheckResult(domain=contract.domain, status="ERROR", changed_files=resolved, llm_invoked=True, summary=f"Error executing agy: {stderr or stdout}")
 
     output = stdout.strip()
+    if not output:
+        return DriftCheckResult(
+            domain=contract.domain,
+            status="ERROR",
+            changed_files=resolved,
+            llm_invoked=True,
+            summary="Error: agy audit returned empty output",
+        )
     has_violations = any(cat in output for cat in ("BROKEN_INVARIANT", "LOGIC_SHORTCUT", "ANCHOR_DRIFT", "DOC_OUTDATED"))
     if "NO_DRIFT" in output and not has_violations:
         state_store.update_record(domain=contract.domain, sha=head_sha, doc_path=contract.doc_path, tracked_paths=contract.tracked_paths)

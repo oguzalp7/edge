@@ -3,9 +3,20 @@
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 import json
+import re
 
 from tools.brigade.ship.paths import _format_screenshot_title
 from tools.brigade.ship.render_examiner import _format_examiner_seal_block, _format_refactor_evidence_block
+
+_CACHE_ISSUE_PATH_RE = re.compile(r"(?:^|/)\.edge/cache/issues/(\d+)\.md$")
+
+
+def _format_compact_spec_ref(spec_rel: str) -> str:
+    norm = spec_rel.replace("\\", "/")
+    match = _CACHE_ISSUE_PATH_RE.search(norm)
+    if match:
+        return f"#{match.group(1)}"
+    return f"`{Path(norm).stem}`"
 
 def _format_proof_line(p: Dict[str, Any]) -> List[str]:
     shots = len(p.get("screenshot_hashes", {}))
@@ -87,7 +98,7 @@ def _format_evidence_section(
 ) -> List[str]:
     lines = ["", "## Evidence"]
     if specs_linked:
-        lines.append(f"- **Specs:** {', '.join(f'`{s}`' for s in specs_linked)}")
+        lines.append(f"- **Specs:** {', '.join(_format_compact_spec_ref(s) for s in specs_linked)}")
     lines.append(f"- **Gate Status:** {gate_status}")
     if refactor_receipts:
         lines.extend(_format_refactor_evidence_block(refactor_receipts))
