@@ -7,6 +7,15 @@ from typing import List, Dict, Any, Optional, Tuple
 from tools.brigade.tasks_bridge import resolve_target_repo_root
 from tools.brigade.ship.paths import _clean_slug, _norm_rel_path
 
+_SHARED_NAV_FILES = frozenset({"context.md", "specs/index.md", "agents.md", "coding_standards.md"})
+
+
+def _is_shared_nav_path(path_str: str) -> bool:
+    """Return True if path_str refers to a shared navigation/ontology file."""
+    low = _norm_rel_path(path_str).lower()
+    return low in _SHARED_NAV_FILES or low.endswith("/specs/index.md")
+
+
 def _is_critique_spec(path_str: str) -> bool:
     low = path_str.strip().lower()
     return "critique" in Path(low).name

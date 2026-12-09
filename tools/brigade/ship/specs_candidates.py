@@ -4,7 +4,14 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 
 from tools.brigade.ship.paths import _clean_slug, _match_expected_files
-from tools.brigade.ship.paths_spec import _is_broad_path, _is_valid_spec_candidate, _resolve_spec_on_disk, _spec_slug_from_rel
+from tools.brigade.ship.paths_spec import (
+    _is_broad_path,
+    _is_meta_spec_or_index,
+    _is_shared_nav_path,
+    _is_valid_spec_candidate,
+    _resolve_spec_on_disk,
+    _spec_slug_from_rel,
+)
 from tools.brigade.ship.spec_expected import _extract_spec_expected_files
 from tools.brigade.ship.tickets_proofs import _receipt_matches_spec
 
@@ -56,11 +63,16 @@ def _spec_has_diff_anchor(
 
 def _specific_matched_files(repo: Path, rel: str, changed_files: List[str]) -> List[str]:
     expected = _extract_spec_expected_files(repo / rel)
-    specific: List[str] = []
-    for pat in expected:
-        if not _is_broad_path(pat, repo):
-            specific.append(pat)
-    return _match_expected_files(specific, changed_files) if specific else []
+    specific = [
+        pat
+        for pat in expected
+        if not _is_broad_path(pat, repo)
+        and not _is_shared_nav_path(pat)
+        and not _is_meta_spec_or_index(pat, rel)
+    ]
+    if not specific:
+        return []
+    return [f for f in _match_expected_files(specific, changed_files) if not _is_shared_nav_path(f)]
 
 
 def _unanchored_spec_eligible(

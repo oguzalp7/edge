@@ -22,25 +22,66 @@ class FsmShipPrMixin:
         reasons.extend(r for r in (s1.get("one_way_reasons") or []) if r not in reasons)
         return is_one_way, reasons
 
-    def _handle_pr_automerge(
+    def _needs_awaiting_merge(self, is_refactor_track: bool, pr_state: str) -> bool:
+        return pr_state != "MERGED" if is_refactor_track else pr_state == "OPEN"
+
+    def _fallback_direct_merge(
+        self, ticket: Ticket, diff_repo: Path, branch: str, pr_title: str, pr_url: Optional[str], offline: bool
+    ) -> Tuple[bool, str]:
+        from tools.brigade.tracker_hooks import warn_complete_ticket_tracker_issue
+
+        d_code, d_out, d_err = call_facade("run_command", run_command)(
+            ["gh", "pr", "merge", branch, "--merge"], cwd=diff_repo
+        )
+        eff_url = pr_url
+        label = eff_url or pr_title
+        if d_code == 0:
+            warn_complete_ticket_tracker_issue(self.target_repo, ticket, eff_url, offline=offline)
+            self._reset_after_slice_finish(ticket)
+            return True, f"Two-way door PR ({label}) merged directly (auto-merge disabled on repo)."
+        ticket.pr_url = eff_url
+        self._transition(
+            CycleState.AWAITING_MERGE,
+            f"Repo disallows auto-merge and direct merge deferred for PR {eff_url or branch}; awaiting merge confirmation.",
+        )
+        return (
+            True,
+            f"Two-way door PR ({label}) created; repo disallows auto-merge and direct merge deferred ({d_err or d_out}) -> AWAITING_MERGE.",
+        )
+
+    def _finalize_pr_merge_state(
         self, ticket: Ticket, diff_repo: Path, branch: str, pr_title: str, pr_url: Optional[str],
         is_refactor_track: bool, offline: bool,
     ) -> Tuple[bool, str]:
         from tools.brigade.tracker_hooks import warn_complete_ticket_tracker_issue
 
-        m_code, m_out, m_err = call_facade("run_command", run_command)(["gh", "pr", "merge", branch, "--auto", "--merge"], cwd=diff_repo)
-        if m_code != 0:
-            return False, f"Failed to merge GitHub PR for {branch}: {m_err or m_out}"
-        v_code, v_out, _ = call_facade("run_command", run_command)(["gh", "pr", "view", pr_url or branch, "--json", "state,url"], cwd=diff_repo)
+        v_code, v_out, _ = call_facade("run_command", run_command)(
+            ["gh", "pr", "view", pr_url or branch, "--json", "state,url"], cwd=diff_repo
+        )
         pr_state, viewed_url = self._parse_pr_view_state(v_out) if v_code == 0 else ("", "")
         eff_url = viewed_url or pr_url
-        if (is_refactor_track and pr_state != "MERGED") or (not is_refactor_track and pr_state == "OPEN"):
+        label = eff_url or pr_title
+        if self._needs_awaiting_merge(is_refactor_track, pr_state):
             ticket.pr_url = eff_url
             self._transition(CycleState.AWAITING_MERGE, f"Auto-merge queued for PR {eff_url or branch}; awaiting merge confirmation.")
-            return True, f"Two-way door PR ({eff_url or pr_title}) created with auto-merge queued; state transitioned to AWAITING_MERGE."
+            return True, f"Two-way door PR ({label}) created with auto-merge queued; state transitioned to AWAITING_MERGE."
         warn_complete_ticket_tracker_issue(self.target_repo, ticket, eff_url, offline=offline)
         self._reset_after_slice_finish(ticket)
-        return True, f"Two-way door PR ({eff_url or pr_title}) {'merged' if is_refactor_track else 'created and auto-merged'} into {self.state.base_branch}."
+        verb = "merged" if is_refactor_track else "created and auto-merged"
+        return True, f"Two-way door PR ({label}) {verb} into {self.state.base_branch}."
+
+    def _handle_pr_automerge(
+        self, ticket: Ticket, diff_repo: Path, branch: str, pr_title: str, pr_url: Optional[str],
+        is_refactor_track: bool, offline: bool,
+    ) -> Tuple[bool, str]:
+        m_code, m_out, m_err = call_facade("run_command", run_command)(
+            ["gh", "pr", "merge", branch, "--auto", "--merge"], cwd=diff_repo
+        )
+        if m_code != 0:
+            if "auto merge is not allowed" in f"{m_err}\n{m_out}".lower():
+                return self._fallback_direct_merge(ticket, diff_repo, branch, pr_title, pr_url, offline)
+            return False, f"Failed to merge GitHub PR for {branch}: {m_err or m_out}"
+        return self._finalize_pr_merge_state(ticket, diff_repo, branch, pr_title, pr_url, is_refactor_track, offline)
 
     def _finish_slice_via_pr(self, ticket: Ticket, auto_merge_two_way: bool = True, offline: bool = False) -> Tuple[bool, str]:
         from tools.brigade.ship_prep import prepare_ship_payload

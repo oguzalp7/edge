@@ -283,7 +283,7 @@ def test_planning_mode_trap_stdout_triggers_fallback_and_prevents_corrupt_report
     Verifies that when primary returns exit code 0 with the 'Planning mode is on, ...' trap message:
     1. run_spec_critique triggers fallback to FALLBACK_CRITIC_MODEL.
     2. If fallback ALSO returns the 'Planning mode is on, ...' trap message, run_spec_critique
-       returns result.success is False and does NOT write a corrupt critique file to disk.
+       falls back cleanly to native dispatch without writing a corrupt critique file to disk.
     """
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
@@ -309,16 +309,19 @@ def test_planning_mode_trap_stdout_triggers_fallback_and_prevents_corrupt_report
     if report_file.exists():
         report_file.unlink()
 
-    # Case 2: Both primary and fallback return the planning mode trap message
+    # Case 2: Both primary and fallback return the planning mode trap message -> native dispatch fallback
     with patch("tools.brigade.spec_critic.run_command") as mock_run:
         mock_run.side_effect = [
             (0, trap_msg, ""),
             (0, trap_msg, ""),
         ]
         result = run_spec_critique(repo_dir, spec_file)
-        assert result.success is False
+        assert result.success is True
         assert result.fallback_triggered is True
-        assert result.report_path == ""
+        assert result.dispatch_mode != "cli"
+        assert isinstance(result.dispatch_directive, dict) and bool(result.dispatch_directive)
+        assert result.report_path != str(report_file)
+        assert result.report_path.endswith("-critic-prompt.md")
         assert not report_file.exists(), "Corrupt planning-mode trap stdout must NOT be persisted to disk"
         assert mock_run.call_count == 2
 

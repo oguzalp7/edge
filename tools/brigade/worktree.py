@@ -64,6 +64,16 @@ def _acquire_treehouse_worktree(
     return True, worktree_path, ""
 
 
+def _fallback_to_git_worktree(
+    norm_repo: Path, branch_name: str, timeout: int, th_msg: str
+) -> Tuple[bool, str, str]:
+    g_ok, g_wt, g_msg = acquire_git_worktree(norm_repo, branch_name, timeout=timeout)
+    if g_ok:
+        suffix = f": {g_msg}" if g_msg else ""
+        return True, g_wt, f"Treehouse unavailable ({th_msg}); fallback to native git worktree{suffix}"
+    return False, "", f"{th_msg}; native git worktree fallback failed: {g_msg}"
+
+
 def acquire_worktree(
     repo_path: Path,
     branch_name: str,
@@ -76,7 +86,10 @@ def acquire_worktree(
         return False, "", f"Target repository does not exist: {norm_repo}"
     backend = os.environ.get("EDGE_WORKTREE_BACKEND", "").strip().lower()
     if backend != "git" and is_treehouse_installed():
-        return _acquire_treehouse_worktree(norm_repo, branch_name, lease_holder, timeout)
+        ok, wt_path, th_msg = _acquire_treehouse_worktree(norm_repo, branch_name, lease_holder, timeout)
+        if ok or backend not in ("", "auto"):
+            return ok, wt_path, th_msg
+        return _fallback_to_git_worktree(norm_repo, branch_name, timeout, th_msg)
     return acquire_git_worktree(norm_repo, branch_name, timeout=timeout)
 
 

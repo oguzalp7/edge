@@ -84,6 +84,17 @@ def build_spec_critic_prompt(spec_path: Path, spec_content: str, persona_content
 
 _QUOTA_INDICATORS = ("429", "quota", "rate limit", "resource_exhausted", "exhausted", "unavailable")
 _PLANNING_TRAPS = ("your request was only", "planning mode is on", "your message ends at", "doesn't say what you want planned")
+_AUTH_INDICATORS = (
+    "oauth",
+    "not authenticated",
+    "login required",
+    "please sign in",
+    "sign in",
+    "open browser",
+    "authenticate",
+    "unauthorized",
+    "401",
+)
 _MISSING_BIN_MARKERS = (
     "filenotfounderror",
     "no such file or directory",
@@ -91,6 +102,24 @@ _MISSING_BIN_MARKERS = (
     "command not found",
     "cannot find the file specified",
 )
+
+
+def _is_timeout_or_auth_error(code: int, out: str, err: str) -> bool:
+    if code == 124:
+        return True
+    if code == 0:
+        return False
+    combined = f"{out or ''}\n{err or ''}".lower()
+    return any(marker in combined for marker in _AUTH_INDICATORS)
+
+
+def _is_planning_trap(out: str, err: str) -> bool:
+    combined = f"{out or ''}\n{err or ''}".lower()
+    return any(trap in combined for trap in _PLANNING_TRAPS)
+
+
+def _needs_immediate_native_fallback(code: int, out: str, err: str) -> bool:
+    return _is_missing_binary_error(code, err) or _is_timeout_or_auth_error(code, out, err)
 
 
 def _has_planning_or_quota_error(stdout_lower: str, stderr_lower: str) -> bool:
@@ -205,6 +234,21 @@ def _write_cli_critique_report(
     return SpecCritiqueResult(True, model_used, fallback_triggered, str(report_file), summary_line, None)
 
 
+def _run_cli_attempts(
+    norm_repo: Path, primary_model: str, fallback_model: str, prompt: str, timeout: int
+) -> Tuple[int, str, str, str, bool, bool]:
+    """Run primary (and optional fallback) agy CLI critique; returns (code, out, err, model, fb, use_native)."""
+    code, out, err = run_command(["agy", "--model", primary_model, "-p", prompt], cwd=norm_repo, timeout=timeout)
+    if _needs_immediate_native_fallback(code, out, err):
+        return code, out, err, primary_model, True, True
+    model_used, fallback_triggered = primary_model, False
+    if _should_fallback(code, out, err) and fallback_model and fallback_model != primary_model:
+        code, out, err = run_command(["agy", "--model", fallback_model, "-p", prompt], cwd=norm_repo, timeout=timeout)
+        model_used, fallback_triggered = fallback_model, True
+    use_native = _needs_immediate_native_fallback(code, out, err) or _is_planning_trap(out, err)
+    return code, out, err, model_used, fallback_triggered, use_native
+
+
 def run_spec_critique(
     repo_path: Union[Path, str],
     spec_path: Optional[Union[Path, str]] = None,
@@ -223,14 +267,12 @@ def run_spec_critique(
         return err_res  # type: ignore[return-value]
     if native:
         return _build_native_critic_result(norm_repo, resolved_spec, prompt, issue_number)
-    model_used, fallback_triggered = primary_model, False
-    code, out, err = run_command(["agy", "--model", primary_model, "-p", prompt], cwd=norm_repo, timeout=timeout)
-    if _is_missing_binary_error(code, err):
+    code, out, err, model_used, fallback_triggered, use_native = _run_cli_attempts(
+        norm_repo, primary_model, fallback_model, prompt, timeout
+    )
+    if use_native:
         return _build_native_critic_result(norm_repo, resolved_spec, prompt, issue_number, fallback_triggered=True)
-    if _should_fallback(code, out, err) and fallback_model and fallback_model != primary_model:
-        code, out, err = run_command(["agy", "--model", fallback_model, "-p", prompt], cwd=norm_repo, timeout=timeout)
-        fallback_triggered, model_used = True, fallback_model
-    if code == 0 and out.strip() and not _should_fallback(code, out, err):
+    if not _should_fallback(code, out, err):
         return _write_cli_critique_report(
             norm_repo, resolved_spec, tracker_backend, issue_number, post_comment, model_used, fallback_triggered, out
         )

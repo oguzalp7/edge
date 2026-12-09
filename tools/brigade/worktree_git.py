@@ -86,9 +86,7 @@ def _lookup_worktree_branch(norm_repo: Path, worktree_path: str, runner: RunnerF
     return _parse_porcelain_worktrees(stdout).get(wt_key, "")
 
 
-def _remove_worktree_dir(
-    norm_repo: Path, worktree_path: str, force: bool, timeout: int, runner: RunnerFn
-) -> Tuple[bool, str]:
+def _remove_worktree_dir(norm_repo: Path, worktree_path: str, force: bool, timeout: int, runner: RunnerFn) -> Tuple[bool, str]:
     """Remove a registered git worktree directory and prune git worktree metadata."""
     cmd = ["git", "worktree", "remove", *(["--force"] if force else []), str(worktree_path)]
     code, stdout, stderr = runner(cmd, cwd=norm_repo, timeout=timeout)
@@ -114,9 +112,7 @@ def _preserve_aborted_branch(norm_repo: Path, branch_name: str, base_ref: str, r
     return f"Deleted empty branch '{branch_name}'."
 
 
-def _cleanup_slice_branch(
-    norm_repo: Path, branch_name: str, base_branch: str, preserve_commits: bool, runner: RunnerFn
-) -> str:
+def _cleanup_slice_branch(norm_repo: Path, branch_name: str, base_branch: str, preserve_commits: bool, runner: RunnerFn) -> str:
     """Clean up slice branch without ever losing unmerged commits."""
     if branch_name in _PROTECTED_BRANCHES or branch_name == base_branch:
         return ""
@@ -153,9 +149,16 @@ def _find_active_worktrees(norm_repo: Path, branch_name: str, runner: RunnerFn) 
     return existing, set(active.keys())
 
 
-def acquire_git_worktree(
-    repo_path: Path, branch_name: str, timeout: int = 60, runner: RunnerFn = run_command
-) -> Tuple[bool, str, str]:
+def _hydrate_env_files(repo_path: Path, wt_path: Path) -> None:
+    """Copy missing root-level .env* regular files into wt_path without symlinking node_modules."""
+    for entry in repo_path.iterdir():
+        if entry.name.startswith(".env") and entry.is_file() and not entry.is_symlink():
+            dest = wt_path / entry.name
+            if not dest.exists() and not dest.is_symlink():
+                shutil.copy2(entry, dest)
+
+
+def acquire_git_worktree(repo_path: Path, branch_name: str, timeout: int = 60, runner: RunnerFn = run_command) -> Tuple[bool, str, str]:
     """Acquire or reuse an isolated native git worktree outside the repository root."""
     norm_repo = normalize_target_path(repo_path)
     if (err := _validate_git_repo_head(norm_repo, runner)) is not None:
@@ -172,17 +175,13 @@ def acquire_git_worktree(
     code, stdout, stderr = runner(cmd, cwd=norm_repo, timeout=timeout)
     if code != 0:
         return False, "", stderr or stdout or f"git worktree add failed (exit {code})"
+    _hydrate_env_files(norm_repo, wt_path)
     return True, str(wt_path), ""
 
 
 def return_git_worktree(
-    repo_path: Path,
-    worktree_path: str,
-    force: bool = False,
-    base_branch: str = "development",
-    preserve_commits: bool = False,
-    timeout: int = 60,
-    runner: RunnerFn = run_command,
+    repo_path: Path, worktree_path: str, force: bool = False, base_branch: str = "development",
+    preserve_commits: bool = False, timeout: int = 60, runner: RunnerFn = run_command,
 ) -> Tuple[bool, str]:
     """Remove a native git worktree, prune metadata, and safely clean up its branch."""
     norm_repo = normalize_target_path(repo_path)

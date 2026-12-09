@@ -7,7 +7,7 @@ import re
 from tools.brigade.ship.models import call_run_command
 from tools.brigade.ship.models import SpecShipPlan
 from tools.brigade.ship.paths import _match_expected_files, _norm_rel_path
-from tools.brigade.ship.paths_spec import _is_broad_path
+from tools.brigade.ship.paths_spec import _is_broad_path, _is_shared_nav_path
 
 def _collect_plan_tree_files(plan: SpecShipPlan, head_tree: set) -> List[str]:
     candidates: List[str] = [*plan.matched_files, plan.spec_path]
@@ -77,10 +77,13 @@ def _explicit_commit_owners(
 
 
 def _overlap_commit_owners(c_files: List[str], plans: List[SpecShipPlan]) -> List[str]:
+    non_nav_files = [f for f in c_files if not _is_shared_nav_path(f)]
+    if not non_nav_files:
+        return []
     owners: List[str] = []
     for p in plans:
-        specific = [pat for pat in p.expected_files if not _is_broad_path(pat)]
-        if specific and _match_expected_files(specific, c_files):
+        specific = [pat for pat in p.expected_files if not _is_broad_path(pat) and not _is_shared_nav_path(pat)]
+        if specific and _match_expected_files(specific, non_nav_files):
             owners.append(p.pr_branch)
     return owners
 

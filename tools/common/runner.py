@@ -49,6 +49,7 @@ def run_command(
         res = subprocess.run(
             exec_cmd,
             cwd=exec_cwd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

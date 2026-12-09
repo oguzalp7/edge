@@ -115,7 +115,7 @@ class FsmGuardsEntryMixin:
         ]
 
         porcelain_files: List[str] = []
-        p_code, p_out, _ = self._run_cmd(["git", "status", "--porcelain"])
+        p_code, p_out, _ = self._run_cmd(["git", "status", "--porcelain", "-uall"])
         if p_code == 0 and p_out:
             porcelain_files = _parse_porcelain_paths(p_out)
 
