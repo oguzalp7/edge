@@ -1,15 +1,20 @@
 """Navigation submodule: stale link detection and annotation."""
 
 from pathlib import Path
+import re
 from typing import List
 
 from tools.brigade.nav.constants import _DRIVE_PATH_RE
 from tools.brigade.nav.links import _extract_markdown_link_targets
 
+_GITHUB_ISSUE_REF_RE = re.compile(r"^github:#\d+$")
+
 
 def _is_target_stale(target: str, containing_dir: Path, repo_root: Path) -> bool:
     if not target or target.startswith(("http://", "https://", "mailto:", "#")):
         return False
+    if target.startswith("github:"):
+        return not bool(_GITHUB_ISSUE_REF_RE.match(target.strip()))
     clean = target.split("#", 1)[0].strip()
     if not clean:
         return False

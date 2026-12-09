@@ -1,11 +1,12 @@
 """Station model resolution and swarm dispatch directive builder."""
 
+import importlib
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
 from tools.brigade.models import StationRole, Ticket
 from tools.brigade.tier_ssot import resolve_subagent_model
-from tools.common.fs import atomic_write_text
+from tools.common.fs import atomic_write_text, resolve_target_repo_root
 
 _GENERIC_DOMAINS = frozenset({"general", "core", "ui", "feature"})
 
@@ -130,17 +131,24 @@ def build_spec_critic_dispatch(
     tier: Optional[str] = None,
     issue_number: Optional[int] = None,
 ) -> Tuple[str, Dict[str, Any], Path]:
-    """Persist critic prompt to disk and build unified native_swarm dispatch directive for Pro & Ultra."""
+    """Persist critic prompt to gitignored cache and build unified native_swarm dispatch directive."""
     eff_tier = _resolve_effective_tier(tier)
+    cache_root = resolve_target_repo_root(repo_path)
     if issue_number is not None:
-        prompt_file = repo_path / ".edge" / "cache" / "issues" / f"{int(issue_number)}-critic-prompt.md"
-        report_hint = f".edge/cache/issues/{int(issue_number)}-critique.md"
+        prompt_file = cache_root / ".edge" / "cache" / "issues" / f"{int(issue_number)}-critic-prompt.md"
+        brief = (
+            f"Execute zero-context Spec Critic P2P review for `{spec_path.name}`. "
+            f"Read full rubric and specification prompt at `{prompt_file}` and embed your <400-word "
+            f"`<details>` Critic Audit into the single Brain Artifact (or `.edge/cache/issues/{int(issue_number)}-critique.md`)."
+        )
     else:
-        prompt_file = repo_path / ".edge" / "specs" / f"{spec_path.stem}-critic-prompt.md"
-        report_hint = f".edge/specs/{spec_path.stem}-critique.md"
+        prompt_file = cache_root / ".edge" / "cache" / "critiques" / f"{spec_path.stem}-critic-prompt.md"
+        brief = (
+            f"Execute zero-context Spec Critic P2P review for `{spec_path.name}`. "
+            f"Read full rubric and specification prompt at `{prompt_file}` and embed your <400-word "
+            f"`<details>` Critic Audit directly into the single Brain Artifact."
+        )
     atomic_write_text(prompt_file, prompt)
-    brief = (
-        f"Execute zero-context Spec Critic review for `{spec_path.name}`. "
-        f"Read full rubric and specification prompt at `{prompt_file}` and write your <400-word critique to `{report_hint}`."
-    )
+    cache_mod = importlib.import_module("tools.tracker.cache")
+    cache_mod.ensure_cache_gitignored(cache_root)
     return "native_swarm", build_swarm_dispatch_directive("spec_critic", brief, tier=eff_tier), prompt_file

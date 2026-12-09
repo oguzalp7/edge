@@ -34,6 +34,8 @@ class TrackerNotFoundError(TrackerError):
 
 
 CANONICAL_LABELS: Dict[str, Tuple[str, str]] = {
+    "spec": ("5319e7", "Parent specification epic"),
+    "ticket": ("1d76db", "Executable implementation slice ticket"),
     "type:frontier": ("5319e7", "Frontier discovery item or specification epic"),
     "spec:draft": ("fbca04", "Draft specification awaiting review"),
     "spec:approved": ("0e8a16", "Approved specification ready for slicing"),
