@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Antigravity Lifecycle Hook Facade: Edge Brigade Tool & Lifecycle Guard (stdlib-only)."""
 
-import builtins
 import json
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import MagicMock
 
 _PLUGIN_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_ROOT))
-
-builtins.MagicMock = MagicMock
 
 from tools.brigade.guard.post_tool import handle_post_tool
 from tools.brigade.guard.pre_invocation import handle_pre_invocation
