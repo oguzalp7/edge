@@ -6,6 +6,7 @@ import json
 import shlex
 
 from tools.brigade.ship.models import IndexChange, ShipPrepResult, SpecDigest, SpecShipPlan
+from tools.brigade.ship.numstat import NumstatSummary
 from tools.brigade.ship.paths import _is_evidence_artifact_path
 from tools.brigade.ship.render_markdown import _format_markdown_sections
 
@@ -28,6 +29,7 @@ def _render_top_level_bodies(
     door_type: str = "",
     blast_radius: Optional[Dict[str, Any]] = None,
     pr_issue_links: str = "",
+    numstat: Optional[NumstatSummary] = None,
 ) -> Tuple[str, str]:
     if sel_slug and len(selected_plans) == 1:
         return selected_plans[0].pr_body, selected_plans[0].show_me_body
@@ -52,6 +54,7 @@ def _render_top_level_bodies(
         door_type=door_type,
         blast_radius=blast_radius,
         pr_issue_links=pr_issue_links,
+        numstat=numstat,
     )
     ship_cmd = f"gh pr create --base {shlex.quote(base_branch)} --head {shlex.quote(head_branch)}"
     return pr_body, f"{pr_body}\n\n## Ship Command\n```bash\n{ship_cmd}\n```"

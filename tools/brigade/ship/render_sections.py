@@ -1,9 +1,20 @@
 """Ship-prep submodule: render_sections."""
 
+import re
 from typing import List, Dict, Any, Optional, Tuple
 
 from tools.brigade.ship.models import IndexChange, RealizationAudit, SpecDigest, SpecShipPlan
+from tools.brigade.ship.numstat import NumstatSummary
 from tools.brigade.ship.render_refactor import _format_refactor_summary_block
+
+
+def _sanitize_table_cell(text: str, max_len: Optional[int] = None) -> str:
+    collapsed = re.sub(r"\s+", " ", str(text).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")).strip()
+    escaped = collapsed.replace("|", "\\|")
+    if max_len is not None and len(escaped) > max_len:
+        trimmed = escaped[: max_len - 3].rstrip("\\")
+        return f"{trimmed}..."
+    return escaped
 
 def _format_realization_subsection(audit: Optional[RealizationAudit]) -> List[str]:
     if not audit:
@@ -25,8 +36,8 @@ def _format_realization_subsection(audit: Optional[RealizationAudit]) -> List[st
             "| :--- | :--- | :--- | :--- |",
         ])
         for row in audit.criteria_rows:
-            exp_clean = str(row["expectation"]).replace("|", "\\|")
-            ev_clean = str(row["evidence"]).replace("|", "\\|")
+            exp_clean = _sanitize_table_cell(row["expectation"], max_len=120)
+            ev_clean = _sanitize_table_cell(row["evidence"])
             lines.append(f"| `{row['id']}` | {exp_clean} | {row['status']} | {ev_clean} |")
     return lines
 
@@ -68,6 +79,48 @@ def _format_included_specs_subsection(included_plans: List[SpecShipPlan]) -> Lis
     return lines
 
 
+def _format_briefing_subsection(
+    head_branch: str,
+    base_branch: str,
+    code_count: int,
+    spec_digests: List[SpecDigest],
+    gate_status: str = "",
+    numstat: Optional[NumstatSummary] = None,
+    door_type: str = "",
+    included_plans: Optional[List[SpecShipPlan]] = None,
+    audit: Optional[RealizationAudit] = None,
+) -> List[str]:
+    eff_numstat = numstat or NumstatSummary()
+    if audit is not None and spec_digests:
+        what = spec_digests[0].summary or spec_digests[0].title
+    elif included_plans:
+        what = f"{len(included_plans)} spec(s), {code_count} code file(s) (`{head_branch}` -> `{base_branch}`)"
+    else:
+        what = f"{code_count} code file(s) (`{head_branch}` -> `{base_branch}`)"
+    lines = [
+        "### 1-Minute Briefing",
+        f"- **What changes:** {what}",
+        f"- **Diff Split:** {eff_numstat.format_split_line()}",
+    ]
+    if gate_status:
+        lines.append(f"- **Verification:** Gate `{gate_status}`")
+    return lines
+
+
+def _format_spec_digest_lines(
+    spec_digests: List[SpecDigest],
+    audit: Optional[RealizationAudit],
+    included_plans: Optional[List[SpecShipPlan]],
+) -> List[str]:
+    if audit is None and included_plans:
+        return []
+    items = spec_digests[:1] if audit is not None else spec_digests
+    return [
+        f"- **Spec (`{d.path}`):** {d.title}" + (f" — {d.summary}" if d.summary else "")
+        for d in items
+    ]
+
+
 def _format_summary_section(
     head_branch: str,
     base_branch: str,
@@ -80,18 +133,24 @@ def _format_summary_section(
     refactor_receipts: Optional[List[Dict[str, Any]]] = None,
     door_type: str = "",
     blast_radius: Optional[Dict[str, Any]] = None,
+    gate_status: str = "",
+    numstat: Optional[NumstatSummary] = None,
 ) -> List[str]:
-    lines = [
-        "## Summary",
-        f"- **Branch:** `{head_branch}` -> `{base_branch}` ({code_count} code file(s) changed)",
-    ]
+    lines = ["## Summary"]
+    lines.extend(
+        _format_briefing_subsection(
+            head_branch, base_branch, code_count, spec_digests,
+            gate_status=gate_status, numstat=numstat, door_type=door_type,
+            included_plans=included_plans, audit=audit,
+        )
+    )
+    lines.append(f"- **Branch:** `{head_branch}` -> `{base_branch}` ({code_count} code file(s) changed)")
     if index_changes:
         idx_summary = ", ".join(f"`{c.kind} {c.symbol}`" for c in index_changes[:8])
         lines.append(f"- **Navigation Index (`specs/INDEX.md`):** {idx_summary}")
     if context_terms:
         lines.append(f"- **Domain Vocabulary (`CONTEXT.md`):** {', '.join(context_terms)}")
-    for digest in spec_digests:
-        lines.append(f"- **Spec (`{digest.path}`):** {digest.title}" + (f" — {digest.summary}" if digest.summary else ""))
+    lines.extend(_format_spec_digest_lines(spec_digests, audit, included_plans))
     if refactor_receipts:
         lines.extend(_format_refactor_summary_block(refactor_receipts, door_type=door_type, blast_radius=blast_radius))
     lines.extend(_format_realization_subsection(audit))

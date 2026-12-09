@@ -13,6 +13,7 @@ from tools.brigade.ship.danger import classify_merge_danger
 from tools.brigade.ship.topology_config import _get_head_branch, resolve_stage_branches
 from tools.brigade.ship.topology import _collect_git_diff_bundle, _resolve_base_ref, validate_branch_topology
 from tools.brigade.ship.brigade_snapshot import _load_brigade_history_snapshot
+from tools.brigade.ship.numstat import collect_git_numstat
 from tools.brigade.ship.proofs import _verify_scoped_proofs
 from tools.brigade.ship.git_commits import _resolve_spec_commits
 from tools.brigade.ship.git_branches import _apply_slice_commits_to_plans, _scope_plans_to_existing_ship_branches
@@ -124,11 +125,17 @@ def prepare_ship_payload(
         res_pub = _empty_result(base_branch, head_branch)
         res_pub.spec_plans, res_pub.verified_proofs = plans, verified_proofs
         return False, res_pub, pub_err
-    top_links = _render_selected_plans(repo, plans, base_branch, context_terms, plan_receipts, gate_status, door_type, blast_radius, issue_numbers, parent_issue)
+    numstat_entries = collect_git_numstat(repo, eff_base)
+    top_links = _render_selected_plans(
+        repo, plans, base_branch, context_terms, plan_receipts, gate_status,
+        door_type, blast_radius, issue_numbers, parent_issue,
+        base_ref=eff_base, numstat_entries=numstat_entries,
+    )
     smoke_report, sec_report, gate_err = _run_tier2_gates(repo, base_branch, eff_base, changed_files, require_smoke, eff_stages)
     result = _assemble_ship_result(
         base_branch, head_branch, door_type, blast_radius, index_changes, context_terms,
         specs_linked, verified_proofs, failed_proofs, examiner_receipt, changed_files,
-        plans, sel_slug, gate_status, smoke_report=smoke_report, security_report=sec_report, pr_issue_links=top_links,
+        plans, sel_slug, gate_status, smoke_report=smoke_report, security_report=sec_report,
+        pr_issue_links=top_links, numstat_entries=numstat_entries,
     )
     return _validate_ship_result(result, strict_proofs, split_branches, repo, eff_base, ticket_map=ticket_map, gate_err=gate_err)

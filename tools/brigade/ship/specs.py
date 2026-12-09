@@ -28,23 +28,10 @@ def _scan_disk_specs_for_diff(
     all_candidates = _list_disk_spec_candidates(repo)
 
     anchored: List[str] = []
-    unanchored: List[str] = []
     for rel in all_candidates:
         if _spec_has_diff_anchor(repo, rel, log_body, ticket_map, hist, diff_proof_slugs):
             anchored.append(rel)
-        else:
-            unanchored.append(rel)
-
-    covered_files: set = set()
-    for rel in anchored:
-        covered_files.update(_specific_matched_files(repo, rel, changed_files))
-
-    has_anchors = bool(anchored or has_git_specs)
-    matched = list(anchored)
-    for rel in unanchored:
-        if _unanchored_spec_eligible(repo, rel, changed_files, covered_files, base_ts, has_anchors, diff_proof_slugs):
-            matched.append(rel)
-    return matched
+    return anchored
 
 
 def discover_changed_specs(

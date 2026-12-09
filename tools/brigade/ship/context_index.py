@@ -50,7 +50,7 @@ def _filter_matching_terms(terms: List[str], search_tokens: List[str]) -> List[s
         low_t = t.lower()
         if any(tok in low_t for tok in search_tokens):
             matched.append(t)
-    return (matched or terms)[:12]
+    return matched[:12]
 
 
 def _extract_closed_glossary_entries(lines: List[str]) -> Optional[List[Tuple[str, str]]]:
@@ -91,7 +91,7 @@ def _read_context_terms(repo: Path, search_tokens: List[str]) -> List[str]:
         glossary_entries = _extract_closed_glossary_entries(lines)
         if glossary_entries is not None:
             if not search_tokens:
-                return [cid for cid, _ in glossary_entries][:12]
+                return []
             lowered_tokens = [tok.lower() for tok in search_tokens]
             return [
                 cid
@@ -103,7 +103,7 @@ def _read_context_terms(repo: Path, search_tokens: List[str]) -> List[str]:
     for fname in ("CONTEXT.md", "GLOSSARY.md"):
         _collect_bold_terms_from_file(repo / fname, terms)
     if not search_tokens:
-        return terms[:12]
+        return []
     return _filter_matching_terms(terms, search_tokens)
 
 

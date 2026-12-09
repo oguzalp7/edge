@@ -30,7 +30,7 @@ def _discover_specs_and_tickets(
         repo, eff_base, changed_files, index_changes, ticket_map=ticket_map, history_receipts=receipts_by_ticket
     )
     tracker_cands = discover_tracker_spec_candidates(
-        repo, issue_numbers=issue_numbers, parent_issue=parent_issue, offline=offline
+        repo, issue_numbers=issue_numbers, parent_issue=parent_issue, offline=offline, base_ref=eff_base
     )
     if tracker_cands:
         specs_linked = _deduplicate_spec_candidates(repo, [*specs_linked, *tracker_cands])

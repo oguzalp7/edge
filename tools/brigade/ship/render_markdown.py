@@ -4,6 +4,7 @@ from typing import List, Dict, Any, Optional, Tuple
 import shlex
 
 from tools.brigade.ship.models import IndexChange, RealizationAudit, SpecDigest, SpecShipPlan
+from tools.brigade.ship.numstat import NumstatSummary
 from tools.brigade.ship.realization import compute_realization_audit
 from tools.brigade.ship.render_sections import _format_summary_section
 from tools.brigade.ship.render_evidence import _format_evidence_section
@@ -28,6 +29,7 @@ def _format_markdown_sections(
     door_type: str = "",
     blast_radius: Optional[Dict[str, Any]] = None,
     pr_issue_links: str = "",
+    numstat: Optional[NumstatSummary] = None,
 ) -> str:
     """Renders lean 2-section PR body (## Summary + ## Evidence only; no ## Merge Danger)."""
     lines = _format_summary_section(
@@ -42,6 +44,8 @@ def _format_markdown_sections(
         refactor_receipts=refactor_receipts,
         door_type=door_type,
         blast_radius=blast_radius,
+        gate_status=gate_status,
+        numstat=numstat,
     )
     lines.extend(
         _format_evidence_section(
@@ -69,6 +73,7 @@ def _render_plan_bodies(
     door_type: str = "",
     blast_radius: Optional[Dict[str, Any]] = None,
     pr_issue_links: str = "",
+    numstat: Optional[NumstatSummary] = None,
 ) -> None:
     if plan.realization_audit is None:
         plan.realization_audit = compute_realization_audit(plan, plan.spec_digest, plan_receipt)
@@ -80,7 +85,7 @@ def _render_plan_bodies(
         context_terms, [plan.spec_path], plan.verified_proofs, plan.failed_proofs,
         plan_receipt, gate_status, digests, audit=plan.realization_audit,
         refactor_receipts=ref_list, door_type=door_type, blast_radius=blast_radius,
-        pr_issue_links=pr_issue_links,
+        pr_issue_links=pr_issue_links, numstat=numstat,
     )
     ship_cmd = (
         f"git push -u origin {shlex.quote(plan.pr_branch)}\n"
