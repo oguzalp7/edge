@@ -1502,8 +1502,16 @@ class TestStationRegistryPromptsAndOverlays(unittest.TestCase):
         spec_file.write_text("# Billing Spec\nINVEST slice content", encoding="utf-8")
 
         with patch("tools.brigade.spec_critic.run_command") as mock_run:
+            res_native = run_spec_critique(repo_path=self.temp_repo, spec_path=spec_file)
+            self.assertTrue(res_native.success)
+            self.assertEqual(res_native.dispatch_mode, "native_swarm")
+            mock_run.assert_not_called()
+            native_prompt = Path(res_native.report_path).read_text(encoding="utf-8")
+            self.assertIn("## REPOSITORY-LOCAL STATION OVERLAY", native_prompt)
+            self.assertIn("### Local Spec Critic Overlay Rule", native_prompt)
+
             mock_run.return_value = (0, "Advisory Critique Output", "")
-            res = run_spec_critique(repo_path=self.temp_repo, spec_path=spec_file)
+            res = run_spec_critique(repo_path=self.temp_repo, spec_path=spec_file, native=False)
             self.assertTrue(res.success)
             mock_run.assert_called_once()
             cmd_args = mock_run.call_args[0][0]
