@@ -148,6 +148,14 @@ def _audit_single_contract(
         return DriftCheckResult(domain=contract.domain, status="ERROR", changed_files=resolved, llm_invoked=True, summary=f"Error executing agy: {stderr or stdout}")
 
     output = stdout.strip()
+    if not output:
+        return DriftCheckResult(
+            domain=contract.domain,
+            status="ERROR",
+            changed_files=resolved,
+            llm_invoked=True,
+            summary="Error: agy audit returned empty output",
+        )
     has_violations = any(cat in output for cat in ("BROKEN_INVARIANT", "LOGIC_SHORTCUT", "ANCHOR_DRIFT", "DOC_OUTDATED"))
     if "NO_DRIFT" in output and not has_violations:
         state_store.update_record(domain=contract.domain, sha=head_sha, doc_path=contract.doc_path, tracked_paths=contract.tracked_paths)

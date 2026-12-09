@@ -4,6 +4,7 @@ Domain deed consolidation and spec synthesis for edge-drift.
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple, Union
 
@@ -30,43 +31,54 @@ def _read_source_specs(norm_repo: Path, source_specs: Optional[List[Path]]) -> T
     return sources_text, valid_paths
 
 
+_LEADING_FRONTMATTER_RE = re.compile(
+    r"\A---[ \t]*\r?\n(?:.*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)",
+    re.DOTALL,
+)
+
+
 def _unwrap_markdown_fence(content: str) -> str:
-    if content.startswith("```markdown") and content.endswith("```"):
-        return content[len("```markdown"): -3].strip()
-    if content.startswith("```") and content.endswith("```"):
-        return content[3:-3].strip()
-    return content
+    if not (content.startswith("```") and content.endswith("```")):
+        return content
+    newline_idx = content.find("\n")
+    if newline_idx == -1:
+        return content
+    return content[newline_idx + 1: -3].strip()
 
 
-def _build_consolidation_prompt(domain: str, tracked_paths: List[str], paths_yaml: str, sources_text: str) -> str:
+def _strip_leading_yaml_frontmatter(content: str) -> str:
+    cleaned = content.lstrip()
+    match = _LEADING_FRONTMATTER_RE.match(cleaned)
+    if not match:
+        return content
+    return cleaned[match.end():].lstrip("\r\n")
+
+
+def _build_consolidation_prompt(domain: str, tracked_paths: List[str], sources_text: str) -> str:
     return f"""You are the Edge Domain Architect. Consolidate and distill the domain specification for '{domain}'.
-Synthesize the provided source specifications and live code matching tracked paths into a canonical Domain Deed ('Tapu').
+Synthesize the provided source specifications and live code under the reference paths into a canonical, pure-abstract Domain Deed ('Tapu') at `docs/{domain}/DOMAIN.md`.
 
-Tracked Paths for '{domain}':
+Reference Code Globs for '{domain}' (inspect for synthesis only; path ownership is owned exclusively by `CONTEXT.md`):
 {json.dumps(tracked_paths, indent=2)}
 
 Source Specifications Content:
 {sources_text if sources_text else "No prior source specs provided. Synthesize from live domain code."}
 
-Generate the canonical domain contract document with:
-1. Leading YAML Frontmatter:
----
-domain: {domain}
-tracked_paths:
-{paths_yaml}
----
+STRICT FORMAT RULES:
+- Output pure Markdown starting directly with `# Domain: {domain}`.
+- Omit all YAML frontmatter blocks and omit any file or directory path listings; all path ownership is deferred to root `CONTEXT.md`.
 
-2. Required Markdown Sections:
-# {domain.capitalize()} Domain Contract
+Required Markdown Structure:
+# Domain: {domain}
 
-## Core Invariants
-(State absolute rules, immutable business constraints, and non-negotiables)
+- **Owner / DRI:** @<owner-or-team>
+- **Concepts:** `<concept-1>`, `<concept-2>`
 
-## Domain Boundaries
-(Explicit definitions of what belongs in this domain, data ownership, and what must be rejected or routed elsewhere)
+## Living Invariants
+- **[INV-<TAG>]** State absolute rules, immutable business constraints, and non-negotiables.
 
-## Intentional Anchors & Deferred Scope
-(Record intentional technical debt, future phase boundaries, and deliberate seams)
+## Adopted Patterns
+- **[PAT-<TAG>]** State durable architectural patterns, domain boundaries, and intentional seams.
 """
 
 
@@ -82,27 +94,34 @@ def consolidate_domain(
 ) -> Tuple[bool, Path, str]:
     """Distills source specifications and live code into a canonical Domain Deed."""
     norm_repo = normalize_target_path(repo_path)
-    domains_dir = norm_repo / "docs" / "domains"
-    domains_dir.mkdir(parents=True, exist_ok=True)
-    target_path = domains_dir / f"{domain}.md"
+    domain_dir = norm_repo / "docs" / domain
+    target_path = domain_dir / "DOMAIN.md"
+
+    head_sha = get_head_sha(norm_repo, runner=runner).strip()
+    if not head_sha:
+        return (
+            False,
+            target_path,
+            "ERROR: Unable to resolve git HEAD SHA; refusing to update drift state (INV-DRIFT-NO-FAKE-CLEAN).",
+        )
 
     sources_text, valid_source_paths = _read_source_specs(norm_repo, source_specs)
-    paths_yaml = "\n".join(f"  - {p}" for p in tracked_paths)
-    prompt = _build_consolidation_prompt(domain, tracked_paths, paths_yaml, sources_text)
-    code, stdout, stderr = runner(["agy", "--mode", "plan", "--model", model, "-p", prompt], cwd=norm_repo, timeout=timeout)
+    prompt = _build_consolidation_prompt(domain, tracked_paths, sources_text)
+    code, stdout, stderr = runner(
+        ["agy", "--mode", "plan", "--model", model, "-p", prompt],
+        cwd=norm_repo,
+        timeout=timeout,
+    )
     if code != 0:
         return False, target_path, f"Failed to run agy: {stderr or stdout}"
 
-    content = _unwrap_markdown_fence(stdout.strip())
-    if not content.startswith("---"):
-        content = f"---\ndomain: {domain}\ntracked_paths:\n{paths_yaml}\n---\n\n" + content
-
+    content = _strip_leading_yaml_frontmatter(_unwrap_markdown_fence(stdout.strip()))
+    domain_dir.mkdir(parents=True, exist_ok=True)
     tmp_target = target_path.with_name(f"{target_path.name}.tmp.{os.getpid()}")
     with open(tmp_target, "w", encoding="utf-8") as f:
         f.write(content)
     os.replace(tmp_target, target_path)
 
-    head_sha = get_head_sha(norm_repo, runner=runner)
     rel_doc_path = target_path.relative_to(norm_repo).as_posix()
     DriftStateStore.load_from_repo(norm_repo).update_record(
         domain=domain, sha=head_sha, doc_path=rel_doc_path, tracked_paths=tracked_paths

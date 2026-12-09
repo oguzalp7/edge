@@ -505,7 +505,10 @@ tracked_paths:
         self.assertEqual(agy_cmd[5], "-p")
         self.assertIn("orders", agy_cmd[-1])
         self.assertTrue(target_path.exists())
-        self.assertIn("orders.md", str(target_path))
+        self.assertEqual(target_path.relative_to(self.repo).as_posix(), "docs/orders/DOMAIN.md")
+        written_doc = target_path.read_text(encoding="utf-8")
+        self.assertFalse(written_doc.lstrip().startswith("---"))
+        self.assertNotIn("tracked_paths:", written_doc)
 
         # Check source spec was archived
         self.assertFalse(source_spec.exists())
@@ -516,6 +519,7 @@ tracked_paths:
         store = DriftStateStore.load_from_repo(self.repo)
         rec = store.get_record("orders")
         self.assertIsNotNone(rec)
+        self.assertEqual(rec.doc_path, "docs/orders/DOMAIN.md")
         self.assertEqual(rec.last_checked_sha, "sha_initial")
 
 
