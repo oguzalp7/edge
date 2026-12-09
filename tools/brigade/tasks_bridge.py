@@ -155,7 +155,11 @@ def _render_refactor_ticket_md(
     door_type: str,
     issue_number: Optional[int],
     parent_issue: Optional[int],
+    target_repo: Optional[Path] = None,
 ) -> str:
+    from tools.brigade.nav.migrations import resolve_migration_paths
+
+    schema_glob, mig_glob = resolve_migration_paths(target_repo)
     frontmatter = {
         "ticket_id": ticket_id,
         "slug": clean_slug,
@@ -186,7 +190,7 @@ def _render_refactor_ticket_md(
         f"## Metric Targets\n{targets_md}\n\n"
         f"## Acceptance Criteria\n"
         f"- [ ] Preserve external behavior (`behavior_preserved: true`) and keep all tests + `tsc --noEmit` green.\n"
-        f"- [ ] Respect `MigrationGate` (`src/db/schema/*` and `drizzle/*` untouched).\n"
+        f"- [ ] Respect `MigrationGate` (`{schema_glob}` and `{mig_glob}` untouched).\n"
         f"- [ ] Satisfy all `metric_targets` in `tools/gate.py --format json` and seal 4-seal `RefactorReceipt`.\n"
     )
     return f"---\n{yaml_block}\n---\n\n{body}"
@@ -230,7 +234,7 @@ def create_refactor_ticket(
     content = _render_refactor_ticket_md(
         clean_slug=clean_slug, clean_track=clean_track, ticket_id=ticket_id,
         rules=rules, files=files, targets=targets, door_type=door_type,
-        issue_number=issue_number, parent_issue=parent_issue,
+        issue_number=issue_number, parent_issue=parent_issue, target_repo=target_repo,
     )
     ticket_path = target_repo / ".edge" / "tickets" / "refactor" / f"{clean_slug}.md"
     atomic_write_text(ticket_path, content)

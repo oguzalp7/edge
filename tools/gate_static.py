@@ -9,6 +9,8 @@ from tools.rules import (
     BG_WHITE_NO_DARK_PATTERN,
     ICON_X_BUTTON_NO_ARIA_PATTERN,
     MOCK_FALLBACK_PATTERN,
+    NEXT_FORCE_DYNAMIC_EXPORT_PATTERN,
+    NEXT_SERVER_DB_IMPORT_PATTERN,
     SQL_LEAK_PATTERN,
     TYPE_ESCAPE_PATTERN,
 )
@@ -18,6 +20,8 @@ ACTION_CODE_SUFFIXES: Tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".mjs", "
 _NON_DIRECTIVE_COMMENT_RE = re.compile(r"//(?!\s*@ts-(?:ignore|expect-error|nocheck)\b)[^\n]*")
 _BG_WHITE_TOKEN_RE = re.compile(r"(?<![-\w])bg-white\b")
 _DIFF_HUNK_HEADER_RE = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_APP_ROUTER_PAGE_LAYOUT_RE = re.compile(r"^(?:src/)?app/(?:.+/)?(?:page|layout)\.tsx$")
+_USE_CLIENT_DIRECTIVE_RE = re.compile(r"""^(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*["']use client["']""")
 _GATE_TS_RULES: Tuple[str, ...] = (
     "RULE-TS-EXPLICIT-ANY", "RULE-TS-SUPPRESSION", "RULE-TS-DOUBLE-CAST",
     "RULE-TS-NON-NULL", "RULE-TS-CONSOLE-LOG",
@@ -118,6 +122,23 @@ def find_dual_theme_and_a11y_violations(rel_path: str, content: str) -> List[str
         if "aria-label" not in m.group("attrs"):
             hits.append(f"{rel_path}: icon-only <X> <button> missing 'aria-label'.")
     return hits
+
+
+def find_missing_force_dynamic_violations(file_path: str, content: str) -> List[str]:
+    """Flag Next.js App Router server page/layout files reading DB without force-dynamic."""
+    norm = file_path.strip().replace("\\", "/").lstrip("./")
+    if not _APP_ROUTER_PAGE_LAYOUT_RE.match(norm):
+        return []
+    if _USE_CLIENT_DIRECTIVE_RE.match(content):
+        return []
+    if NEXT_FORCE_DYNAMIC_EXPORT_PATTERN.search(content):
+        return []
+    if NEXT_SERVER_DB_IMPORT_PATTERN.search(content):
+        return [
+            f"{norm}: Next.js App Router server component accesses DB/repository without "
+            '`export const dynamic = "force-dynamic";` (prevents static prerender crashes).'
+        ]
+    return []
 
 
 def get_added_line_numbers(run_cmd: Any, eff_base: str, rel_path: str, total_lines: int) -> Set[int]:

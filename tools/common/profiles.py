@@ -1,17 +1,18 @@
 """Stdlib-only Stack Profile loader and capability resolver."""
 
-from dataclasses import dataclass, field
 import json
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 DEFAULT_PROFILES_DIR = Path(__file__).resolve().parents[2] / "profiles"
+_DEFAULT_PATHS_KEYS = ("source_roots", "action_globs", "schema_globs", "migration_globs", "ui_globs", "test_globs")
 _GATE_CAPABILITY_MAP: Dict[str, Tuple[str, ...]] = {
     "type_escapes": ("typescript",),
     "verification": ("typescript", "vitest"),
     "migration_gate": ("drizzle_orm",),
     "layer_leakage": ("server_actions", "drizzle_orm"),
     "dual_theme_and_a11y": ("tailwind_dual_theme", "lucide_a11y"),
+    "force_dynamic": ("nextjs_app_router",),
     "zero_wrappers": ("nextjs_app_router", "tailwind_dual_theme"),
     "domain_purity": ("nextjs_app_router", "tailwind_dual_theme"),
     "coolify_two_tier": ("coolify_two_tier",),
@@ -22,38 +23,92 @@ class ProfileResolutionError(ValueError):
     """Raised on unknown profile IDs, malformed configs, or extends cycles."""
 
 
-@dataclass(frozen=True)
-class StackProfile:
-    id: str
-    root_dir: Path
-    schema_version: int = 1
-    name: str = ""
-    description: str = ""
-    extends: Tuple[str, ...] = ()
-    detect: Dict[str, Any] = field(default_factory=dict)
-    capabilities: FrozenSet[str] = frozenset()
-    paths: Dict[str, List[str]] = field(default_factory=dict)
-    commands: Dict[str, List[str]] = field(default_factory=dict)
-    delivery: Dict[str, Any] = field(default_factory=dict)
-    rules: Dict[str, List[str]] = field(default_factory=dict)
-    skills: Tuple[str, ...] = ()
+def _or_default(value: Any, factory: Callable[[], Any]) -> Any:
+    return factory() if value is None else value
 
 
-@dataclass(frozen=True)
-class ResolvedProfileSet:
-    profile_ids: List[str] = field(default_factory=list)
-    profiles: List[StackProfile] = field(default_factory=list)
-    source: str = "core_default"
-    capabilities: FrozenSet[str] = frozenset()
-    paths: Dict[str, List[str]] = field(default_factory=lambda: {
-        k: [] for k in ("source_roots", "action_globs", "schema_globs", "migration_globs", "ui_globs", "test_globs")
-    })
-    commands: Dict[str, List[str]] = field(default_factory=dict)
-    delivery: Dict[str, Any] = field(
-        default_factory=lambda: {"topology": "single_main", "default_stage_branches": {"integration": "main"}}
+class _FrozenModel:
+    """Lightweight stdlib-only immutable record avoiding dataclasses/inspect import latency."""
+
+    __slots__: Tuple[str, ...] = ()
+
+    def _init_attrs(self, values: Dict[str, Any]) -> None:
+        for k, v in values.items():
+            object.__setattr__(self, k, v)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError(f"{type(self).__name__} is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return all(getattr(self, s) == getattr(other, s) for s in self.__slots__)
+
+    def __repr__(self) -> str:
+        inner = ", ".join(f"{s}={getattr(self, s)!r}" for s in self.__slots__)
+        return f"{type(self).__name__}({inner})"
+
+
+class StackProfile(_FrozenModel):
+    __slots__ = (
+        "id", "root_dir", "schema_version", "name", "description", "extends",
+        "detect", "capabilities", "paths", "commands", "delivery", "rules", "skills",
     )
-    rules: Dict[str, List[str]] = field(default_factory=lambda: {"enabled_patterns": [], "disabled_patterns": []})
-    skills: List[str] = field(default_factory=list)
+
+    def __init__(
+        self,
+        id: str,
+        root_dir: Path,
+        schema_version: int = 1,
+        name: str = "",
+        description: str = "",
+        extends: Tuple[str, ...] = (),
+        detect: Optional[Dict[str, Any]] = None,
+        capabilities: FrozenSet[str] = frozenset(),
+        paths: Optional[Dict[str, List[str]]] = None,
+        commands: Optional[Dict[str, List[str]]] = None,
+        delivery: Optional[Dict[str, Any]] = None,
+        rules: Optional[Dict[str, List[str]]] = None,
+        skills: Tuple[str, ...] = (),
+    ) -> None:
+        self._init_attrs({
+            "id": id, "root_dir": root_dir, "schema_version": schema_version, "name": name,
+            "description": description, "extends": extends, "detect": _or_default(detect, dict),
+            "capabilities": capabilities, "paths": _or_default(paths, dict),
+            "commands": _or_default(commands, dict), "delivery": _or_default(delivery, dict),
+            "rules": _or_default(rules, dict), "skills": skills,
+        })
+
+
+class ResolvedProfileSet(_FrozenModel):
+    __slots__ = (
+        "profile_ids", "profiles", "source", "capabilities",
+        "paths", "commands", "delivery", "rules", "skills",
+    )
+
+    def __init__(
+        self,
+        profile_ids: Optional[List[str]] = None,
+        profiles: Optional[List[StackProfile]] = None,
+        source: str = "core_default",
+        capabilities: FrozenSet[str] = frozenset(),
+        paths: Optional[Dict[str, List[str]]] = None,
+        commands: Optional[Dict[str, List[str]]] = None,
+        delivery: Optional[Dict[str, Any]] = None,
+        rules: Optional[Dict[str, List[str]]] = None,
+        skills: Optional[List[str]] = None,
+    ) -> None:
+        self._init_attrs({
+            "profile_ids": _or_default(profile_ids, list),
+            "profiles": _or_default(profiles, list),
+            "source": source,
+            "capabilities": capabilities,
+            "paths": _or_default(paths, lambda: {k: [] for k in _DEFAULT_PATHS_KEYS}),
+            "commands": _or_default(commands, dict),
+            "delivery": _or_default(delivery, lambda: {"topology": "single_main", "default_stage_branches": {"integration": "main"}}),
+            "rules": _or_default(rules, lambda: {"enabled_patterns": [], "disabled_patterns": []}),
+            "skills": _or_default(skills, list),
+        })
 
 
 def _dedup(items: Iterable[str]) -> List[str]:

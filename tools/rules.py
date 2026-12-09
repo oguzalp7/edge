@@ -46,6 +46,16 @@ ICON_X_BUTTON_NO_ARIA_PATTERN = re.compile(
     re.DOTALL,
 )
 
+# Next.js App Router dynamic rendering export (`export const dynamic = "force-dynamic"`)
+NEXT_FORCE_DYNAMIC_EXPORT_PATTERN = re.compile(
+    r"""\bexport\s+const\s+dynamic\s*=\s*["']force-dynamic["']"""
+)
+
+# Next.js App Router Server Component DB / repository import or direct query usage
+NEXT_SERVER_DB_IMPORT_PATTERN = re.compile(
+    r"""(?:from\s+["'](?:@/db(?:/[^"']*)?|@/lib/[^"']+/repository(?:\.[a-z]+)?|drizzle-orm(?:/[^"']*)?)["']|\bdb\.(?:select|query|execute)\b)"""
+)
+
 RULE_PACKS = {
     "core": (
         "MOCK_FALLBACK_PATTERN",
@@ -62,5 +72,6 @@ RULE_PACKS = {
         "SHALLOW_WRAPPER_PATTERN",
         "BG_WHITE_NO_DARK_PATTERN",
         "ICON_X_BUTTON_NO_ARIA_PATTERN",
+        "NEXT_FORCE_DYNAMIC_EXPORT_PATTERN",
     ),
 }

@@ -60,6 +60,7 @@ class EdgeVerificationGate(GateCheckMethodsMixin):
             self.check_mock_fallbacks(base_ref=base_ref),
             self._run_profile_gated(profiles, "type_escapes", "Type Escape Gate", lambda: self.check_type_escapes(base_ref=base_ref)),
             self._run_profile_gated(profiles, "dual_theme_and_a11y", "Dual-Theme & A11y Heuristic Gate", lambda: self.check_dual_theme_and_a11y(base_ref=base_ref)),
+            self._run_profile_gated(profiles, "force_dynamic", "Next.js Force-Dynamic SSR Guard", lambda: self.check_force_dynamic(base_ref=base_ref)),
         ])
         if track in ("core", "all"):
             results.append(self._run_profile_gated(profiles, "layer_leakage", "Layer Leakage Gate", lambda: self.check_layer_leakage(base_ref=base_ref)))

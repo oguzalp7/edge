@@ -10,6 +10,37 @@ from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, Cycl
 from tools.brigade.worktree import acquire_worktree, is_treehouse_installed, return_worktree
 
 
+def _normalize_rel_token(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _matches_single_migration_glob(norm_path: str, norm_glob: str, base: str) -> bool:
+    import fnmatch
+
+    if fnmatch.fnmatch(norm_path, norm_glob):
+        return True
+    if not base:
+        return False
+    if norm_path == base or norm_path.startswith(f"{base}/"):
+        return True
+    leaf = base.rsplit("/", 1)[-1]
+    return "." not in leaf and leaf.lower() == "schema" and norm_path in (f"{base}.ts", f"{base}.js", f"{base}.mjs")
+
+
+def _is_migration_path_match(norm_path: str, globs: Tuple[str, ...]) -> bool:
+    for raw_glob in globs:
+        ng = _normalize_rel_token(raw_glob) if raw_glob else ""
+        if not ng:
+            continue
+        base = ng.split("*", 1)[0].rstrip("/") if "*" in ng else ng.rstrip("/")
+        if _matches_single_migration_glob(norm_path, ng, base):
+            return True
+    return False
+
+
 class FsmGuardsEntryMixin:
     """Mixin providing guards_entry operations for BrigadeFSM."""
 
@@ -129,20 +160,28 @@ class FsmGuardsEntryMixin:
                 return out
         return ""
 
+    def _match_migration_paths(self, files: List[str], globs: Tuple[str, ...]) -> List[str]:
+        hits: List[str] = []
+        for raw in files:
+            norm = _normalize_rel_token(raw)
+            if norm and _is_migration_path_match(norm, globs):
+                hits.append(norm)
+        return hits
+
     def _check_migration_gate_violation(
         self, ticket: Ticket, all_changed_files: List[str]
     ) -> Tuple[bool, str, Dict[str, Any]]:
         if getattr(ticket, "allow_schema_migration", False) or getattr(ticket, "track", "core") == "feature":
             return False, "", {}
-        import fnmatch
+        from tools.brigade.nav.migrations import resolve_migration_paths
         from tools.common.profiles import is_stack_gate_enabled, resolve_active_profiles
 
         profiles = resolve_active_profiles(self.target_repo)
         if profiles.source in ("explicit", "explicit_none") and not is_stack_gate_enabled(profiles, "migration_gate"):
-            globs = [*(profiles.paths.get("schema_globs") or ()), *(profiles.paths.get("migration_globs") or ())]
-            schema_violations = [f for f in all_changed_files if any(fnmatch.fnmatch(f, g) for g in globs)]
+            globs = tuple([*(profiles.paths.get("schema_globs") or ()), *(profiles.paths.get("migration_globs") or ())])
         else:
-            schema_violations = [f for f in all_changed_files if f.startswith("src/db/schema") or f.startswith("drizzle/")]
+            globs = resolve_migration_paths(self.target_repo)
+        schema_violations = self._match_migration_paths(all_changed_files, globs)
         if schema_violations:
             return True, f"MigrationGate Invariant VIOLATION: Refactor touched database schemas: {schema_violations}", {"schema_violations": schema_violations}
         return False, "", {}

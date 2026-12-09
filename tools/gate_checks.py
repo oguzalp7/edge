@@ -1,7 +1,7 @@
 """Core backend, complexity, and fallback purity checks for Edge Verification Gate."""
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 from tools.gate_cc import compute_source_max_cc
 from tools.gate_git import get_changed_rel_paths, read_changed_prod_files
@@ -15,8 +15,46 @@ from tools.gate_static import (
 )
 
 
-def check_migration_gate(run_cmd: Any, base_ref: str = "HEAD~1") -> GateResult:
+def _normalize_rel_token(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _matches_single_migration_glob(norm_path: str, norm_glob: str, base: str) -> bool:
+    import fnmatch
+
+    if fnmatch.fnmatch(norm_path, norm_glob):
+        return True
+    if not base:
+        return False
+    if norm_path == base or norm_path.startswith(f"{base}/"):
+        return True
+    leaf = base.rsplit("/", 1)[-1]
+    return "." not in leaf and leaf.lower() == "schema" and norm_path in (f"{base}.ts", f"{base}.js", f"{base}.mjs")
+
+
+def _is_migration_violation(rel_path: str, globs: Tuple[str, ...]) -> bool:
+    norm = _normalize_rel_token(rel_path)
+    if not norm:
+        return False
+    for raw_glob in globs:
+        ng = _normalize_rel_token(raw_glob) if raw_glob else ""
+        if not ng:
+            continue
+        base = ng.split("*", 1)[0].rstrip("/") if "*" in ng else ng.rstrip("/")
+        if _matches_single_migration_glob(norm, ng, base):
+            return True
+    return False
+
+
+def check_migration_gate(
+    run_cmd: Any, base_ref: str = "HEAD~1", target_repo: Optional[Path] = None
+) -> GateResult:
     """Enforce MigrationGate: zero schema or migration file modifications."""
+    from tools.brigade.nav.migrations import resolve_migration_paths
+
     code, stdout, stderr = run_cmd(["git", "diff", "--name-only", base_ref])
     if code != 0:
         code, stdout, stderr = run_cmd(["git", "diff", "--name-only", "HEAD"])
@@ -24,7 +62,12 @@ def check_migration_gate(run_cmd: Any, base_ref: str = "HEAD~1") -> GateResult:
             code, stdout, stderr = run_cmd(["git", "diff", "--name-only"])
             if code != 0:
                 return GateResult(1, "MigrationGate Invariant Gate", False, f"Git diff failed: {stderr.strip()}")
-    violations = [raw.strip().replace("\\", "/") for raw in stdout.strip().splitlines() if raw.strip().replace("\\", "/").startswith(("src/db/schema", "drizzle/"))]
+    globs = resolve_migration_paths(target_repo)
+    violations = [
+        raw.strip().replace("\\", "/")
+        for raw in stdout.strip().splitlines()
+        if _is_migration_violation(raw, globs)
+    ]
     if violations:
         return GateResult(
             1, "MigrationGate Invariant Gate", False,

@@ -17,6 +17,7 @@ from tools.gate_ts_checks import check_type_escapes, check_verification
 from tools.gate_ui_checks import (
     check_domain_purity as _domain_purity,
     check_dual_theme_and_a11y as _dual_theme,
+    check_force_dynamic as _force_dynamic,
     check_zero_wrappers as _zero_wrappers,
 )
 
@@ -44,7 +45,7 @@ class GateCheckMethodsMixin:
         return _nav_gate_check(self.target_repo, self._run_cmd)
 
     def check_migration_gate(self, base_ref: str = "HEAD~1") -> GateResult:
-        return check_migration_gate(self._run_cmd, base_ref=base_ref)
+        return check_migration_gate(self._run_cmd, base_ref=base_ref, target_repo=self.target_repo)
 
     def check_complexity_non_regression(self, base_ref: str = "HEAD~1", healthy_cc_ceiling: int = 10) -> GateResult:
         return check_complexity_non_regression(self.target_repo, self._run_cmd, base_ref=base_ref, healthy_cc_ceiling=healthy_cc_ceiling)
@@ -66,6 +67,9 @@ class GateCheckMethodsMixin:
 
     def check_dual_theme_and_a11y(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
         return _dual_theme(self.target_repo, self._run_cmd, base_ref=base_ref)
+
+    def check_force_dynamic(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
+        return _force_dynamic(self.target_repo, self._run_cmd, base_ref=base_ref)
 
     def check_verification(self) -> GateResult:
         return check_verification(self._run_cmd)

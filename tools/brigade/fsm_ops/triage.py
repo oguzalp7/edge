@@ -40,12 +40,14 @@ class FsmTriageMixin:
         return open_items[0]
 
     def _build_triage_constraints(self, prior_constraints: List[str]) -> List[str]:
+        from tools.brigade.nav.migrations import resolve_migration_paths
         from tools.common.profiles import is_stack_gate_enabled, resolve_active_profiles
 
         profiles = resolve_active_profiles(self.target_repo)
         mig_enabled = profiles.source not in ("explicit", "explicit_none") or is_stack_gate_enabled(profiles, "migration_gate")
+        schema_glob, mig_glob = resolve_migration_paths(self.target_repo)
         mig_rule = (
-            "MigrationGate Invariant: NEVER touch `src/db/schema/*` or `drizzle/` migrations."
+            f"MigrationGate Invariant: NEVER touch `{schema_glob}` or `{mig_glob}` migrations."
             if mig_enabled
             else "MigrationGate Invariant: NEVER mutate database schema files or migration directories."
         )

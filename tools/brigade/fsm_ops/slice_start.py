@@ -62,6 +62,30 @@ class FsmSliceStartMixin:
             surgeon_cid=self._resolve_station_cid("surgeon"), negative_constraints=all_c,
         )
 
+    def _build_slice_negative_constraints(
+        self, track: str, allow_schema_migration: bool, prior_constraints: List[str]
+    ) -> List[str]:
+        base_c = [
+            "Zero-Touch Primary Checkout Invariant: All mutations must be executed strictly inside the leased worktree.",
+            "Test Immutability: Coder must not delete or loosen tests authored by Seam Architect.",
+        ]
+        if track != "feature" and not allow_schema_migration:
+            from tools.brigade.nav.migrations import resolve_migration_paths
+
+            schema_glob, mig_glob = resolve_migration_paths(self.target_repo)
+            base_c.append(f"MigrationGate Invariant: NEVER touch `{schema_glob}` or `{mig_glob}` migrations.")
+        return base_c + [c for c in prior_constraints if c not in base_c]
+
+    def _activate_slice_state(self, ticket: Ticket, branch_name: str, track: str) -> str:
+        self.state.active_ticket, self.state.active_branch = ticket, branch_name
+        if track == "feature":
+            self.state.current_state = CycleState.RED_TEST
+            self._transition(CycleState.RED_TEST, "Initialized feature slice in RED_TEST state")
+            return "RED_TEST"
+        self.state.current_state = CycleState.SURGERY
+        self.save()
+        return "SURGERY"
+
     def start_slice(
         self, name: str, track: str = "feature", target_file: str = "", domain: str = "",
         test_seam_command: str = "npm run test:unit", allow_schema_migration: bool = True,
@@ -79,13 +103,7 @@ class FsmSliceStartMixin:
         ticket_id = f"TICK-{track.upper()[:4]}-{slug}"
         branch_name = f"{'feat' if track == 'feature' else 'refactor'}/{clean_name}"
         recorder = call_facade("FlightRecorder", FlightRecorder)(self.target_repo, ticket_id)
-        base_c = [
-            "Zero-Touch Primary Checkout Invariant: All mutations must be executed strictly inside the leased worktree.",
-            "Test Immutability: Coder must not delete or loosen tests authored by Seam Architect.",
-        ]
-        if track != "feature" and not allow_schema_migration:
-            base_c.append("MigrationGate Invariant: NEVER touch `src/db/schema/*` or `drizzle/` migrations.")
-        all_c = base_c + [c for c in recorder.get_negative_constraints() if c not in base_c]
+        all_c = self._build_slice_negative_constraints(track, allow_schema_migration, recorder.get_negative_constraints())
         from tools.brigade.tracker_hooks import mark_issue_in_progress, resolve_slice_issue_spec
         eff_spec, eff_issue, eff_parent = resolve_slice_issue_spec(self.target_repo, issue_number=issue_number, parent_issue=parent_issue, spec_path=spec_path, offline=offline)
         eff_exp = list(expected_files or []) or _extract_spec_expected_files(repo_path=self.target_repo, spec_path=eff_spec, clean_name=clean_name)
@@ -99,13 +117,5 @@ class FsmSliceStartMixin:
             return False, None, wt_err
         recorder.set_metadata(track=track, domain=eff_domain, target_file=ticket.target_file, worktree_path=ticket.worktree_path or "", expected_files=ticket.expected_files)
         mark_issue_in_progress(self.target_repo, eff_issue, offline=offline)
-        self.state.active_ticket, self.state.active_branch = ticket, branch_name
-        if track == "feature":
-            self.state.current_state = CycleState.RED_TEST
-            self._transition(CycleState.RED_TEST, "Initialized feature slice in RED_TEST state")
-            state_label = "RED_TEST"
-        else:
-            self.state.current_state = CycleState.SURGERY
-            self.save()
-            state_label = "SURGERY"
+        state_label = self._activate_slice_state(ticket, branch_name, track)
         return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} (State: {state_label})."
