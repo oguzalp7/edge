@@ -13,6 +13,7 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
 1. Step 1: Reference Ingestion & Stage Preparation:
    - If an approved Lavish prototype exists ({eff_lavish or "none"}), copy it to:
      `<Artifact Directory>/browser_sandbox/references/{eff_slug}.html`
+   - When referencing active Lavish prototype sessions, surface both `local_url` and any `[PUBLIC PREVIEW]` `public_url`.
    - If scenario mutates data, query baseline database/API state via shell (`run_command`).
 
 2. Step 2: Browser Subagent Delegation:

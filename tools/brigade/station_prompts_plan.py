@@ -31,7 +31,7 @@ STATION DIRECTIVES:
 4. Visual-First & Conditional Rules:
    - Always include a File-Tree diff and `mermaid` workflow (`flowchart` or `stateDiagram-v2`).
    - DB Only: Include `mermaid` `erDiagram` with FK blast radius only when DB schemas/migrations change.
-   - UI Only: Author `.lavish/<feature>.html` and run `lavish-axi` (`session_ended: true`) only when UI is touched; omit otherwise.
+   - UI Only: Author `.lavish/<feature>.html` and run `lavish-axi` (`session_ended: true`) only when UI is touched; when `serve` returns both `local_url` and `[PUBLIC PREVIEW]` `public_url`, present both (or `local_url` if tunnel is unavailable); omit otherwise.
 5. Vertical Slice Invariant (Pocock/Dexter Horthy Doctrine):
    - A feature spec CANNOT leave any tier dangling. It must address data, core logic, API endpoints, and user touchpoints.
    - If UI was not mentioned by the human, DO NOT guess: flag the gap for user interview (/grill-me).

@@ -2,7 +2,8 @@
 """
 Ref-counted Cloudflare Quick Tunnel lifecycle manager for Lavish prototype sessions.
 @intent Manage cloudflared discovery, 429 retry backoff, loopback proxy wiring, and teardown
-@concepts cross-os-visual-bridge, atomic-state-store
+@concepts cross-os-visual-bridge, atomic-state-store, managed-lavish-tunnel
+@invariants [INV-BRIGADE-MANAGED-TUNNEL]
 """
 
 from dataclasses import dataclass

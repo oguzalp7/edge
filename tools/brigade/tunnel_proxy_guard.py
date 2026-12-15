@@ -2,7 +2,8 @@
 """
 Security guard, header rewriter, and target-liveness watchdog for loopback tunnel proxy.
 @intent Enforce one-shot host locking, origin/host validation, and upstream header rewriting
-@concepts cross-os-visual-bridge, atomic-state-store
+@concepts cross-os-visual-bridge, atomic-state-store, managed-lavish-tunnel
+@invariants [INV-BRIGADE-MANAGED-TUNNEL]
 """
 
 import asyncio

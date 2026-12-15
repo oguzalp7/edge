@@ -61,7 +61,7 @@ Instead of spawning disposable generalist agents that try to do everything and e
 ### The 8 Brigade Stations (Kadro Yapılanması):
 1. **SPEC_WRITER (`spec_writer`)**:
    - **Role:** Ubiquitous language translator & N-Spec slicer.
-   - **Constraint:** Condenses user story into 3-4 plain English sentences. Enforces Pocock/Dexter Horthy vertical slice completeness (DB -> Core -> API -> UI). **Visual Approval Gate (`lavish-axi`):** If UI is touched, MUST author interactive HTML in `.lavish/<feature>.html` and obtain user approval via `brigade prototype` (`lavish-axi` -> `npx --yes lavish-axi` -> HTML `file://` artifact + `ask_question` fallback) before coding.
+   - **Constraint:** Condenses user story into 3-4 plain English sentences. Enforces Pocock/Dexter Horthy vertical slice completeness (DB -> Core -> API -> UI). **Visual Approval Gate (`lavish-axi`):** If UI is touched, MUST author interactive HTML in `.lavish/<feature>.html` and obtain user approval via `brigade prototype` (`lavish-axi` -> `npx --yes lavish-axi` -> HTML `file://` artifact + `ask_question` fallback; surfaces `local_url` + `[PUBLIC PREVIEW]` `public_url` unless `--no-tunnel` is passed) before coding.
 2. **SPEC_CRITIC (`spec_critic`)**:
    - **Role:** Cross-provider zero-context specification critic & anti-debt auditor.
    - **Execution:** Runs via `brigade critique-spec <repo> --spec <path> [--native]` (or automatic fallback when `agy` CLI is absent): dispatches as unified `native_swarm` (`claude-opus-5-5-high` in Ultra, `gemini-4-neon-high` in Pro), or runs `agy` CLI (`claude-opus-5-5-high` -> `gemini-4-neon-high`) and writes `.edge/specs/<stem>-critique.md`.

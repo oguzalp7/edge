@@ -76,7 +76,7 @@ Bu doküman, `edge` eklentisi bünyesinde **Yeni Davranış & Feature Ekleme** o
 
 ### 🛑 2.1 Visual Approval Gate İnvaryantları (No-Bypass Kuralı)
 1. **Asla Varsayılan Onay Yoktur:** `.lavish/` prototipi insan tarafından Lavish Editör üzerinden incelenip `Send & End` ile mühürlenmeden onaylanmış sayılamaz.
-2. **Spec Writer'ın Doğrudan Döngü Sahipliği:** `SPEC_WRITER`, UI işlerinde prototipi/varyantları `.lavish/` altında üretir, `brigade prototype <repo_path> --action serve --file <html-file>` (`lavish-axi` $\rightarrow$ `npx --yes lavish-axi` $\rightarrow$ HTML artifact fallback) ile oturum açar, `brigade prototype <repo_path> --action poll --file <html-file>` ile kullanıcı notlarını (`--agent-reply`) dinler ve yalnızca `session_ended: true` (veya onaylı artifact) olduğunda Orkestratör'e teslim eder.
+2. **Spec Writer'ın Doğrudan Döngü Sahipliği:** `SPEC_WRITER`, UI işlerinde prototipi/varyantları `.lavish/` altında üretir, `brigade prototype <repo_path> --action serve --file <html-file>` (`lavish-axi` $\rightarrow$ `npx --yes lavish-axi` $\rightarrow$ HTML artifact fallback; `--no-tunnel` verilmedikçe `local_url` ve `[PUBLIC PREVIEW]` `public_url` üretir) ile oturum açar, `brigade prototype <repo_path> --action poll --file <html-file>` ile kullanıcı notlarını (`--agent-reply`) dinler ve yalnızca `session_ended: true` (veya onaylı artifact) olduğunda Orkestratör'e teslim eder.
 3. **Orkestratör Yeşil Alan İnvaryantı:** Orkestratör yalnızca `session_ended: true` olmuş nihai paketi teslim alır.
 
 ### 🛑 2.2 Danışman Şartname Eleştirisi (`brigade critique-spec`)

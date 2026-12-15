@@ -13,7 +13,7 @@
 - **Mandatory Visuals:** Include a **File-Tree** diff, a compact `mermaid` workflow (`flowchart` or `stateDiagram-v2`), and a Call-Stack diff binding every new UI component to a live trigger (no orphan components).
 - **Conditional Visuals:**
   - **DB Only:** Include a `mermaid` `erDiagram` ERD-Diff with FK blast radius when DB schemas/migrations change; omit otherwise.
-  - **UI Only:** Author `.lavish/<feature>.html` and run `lavish-axi` (`session_ended: true`) only when UI is touched; omit otherwise.
+  - **UI Only:** Author `.lavish/<feature>.html` and run `lavish-axi` (`session_ended: true`) only when UI is touched; when `serve` emits `local_url` and `[PUBLIC PREVIEW]` `public_url`, present both; omit otherwise.
 - **7-Row Non-Functional & Value Sourcing Matrix:** (1) **Value Sourcing** (UI Input / URL Query / DB Table.Column / Core Function; zero hardcoded mocks), (2) **Pagination** (bounded page envelope + URL query params), (3) **Idempotency** (DB uniqueness/state guard + in-flight lock), (4) **ABAC** (tenant/owner check beyond auth), (5) **UI 4-State** (`Loading`/`Empty`/`No-Results`/`Error` + failure `rollback`), (6) **Cache Invalidation** (freshness on DB reads), (7) **Mock Cleanup** (delete `DEFAULT_*`/`MOCK_*` fallbacks & dead helpers).
 - **Strategic Forking & Transport:** Serve as domain context root for `examiner` (`fork: "spec_writer"`). Dispatch via unified `swarm` transport using active-tier Neon SSOT from `tools/brigade/station_models.json`.
 - **Shared Primitive Audit:** Reuse existing shared primitives, utilities, and controllers before specifying new ones.

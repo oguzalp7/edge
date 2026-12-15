@@ -2,7 +2,8 @@
 """
 Port-keyed tunnel registry with cross-OS file locking and atomic JSON persistence.
 @intent Manage ref-counted quick tunnel state in ~/.edge/tunnels.json
-@concepts cross-os-visual-bridge, atomic-state-store
+@concepts cross-os-visual-bridge, atomic-state-store, managed-lavish-tunnel
+@invariants [INV-BRIGADE-MANAGED-TUNNEL]
 """
 
 from dataclasses import dataclass, field

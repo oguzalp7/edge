@@ -40,6 +40,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile", choices=["lite", "core", "full"], default=None)
     parser.add_argument("--wsl-distro", default=None, help="Optional WSL distro name override")
     parser.add_argument("--plugin-root", default=None, help="Override plugin root path")
+    tunnel_grp = parser.add_mutually_exclusive_group()
+    tunnel_grp.add_argument("--auto-tunnel", dest="auto_tunnel", action="store_true", default=None, help="Enable auto-managed Lavish quick tunnel")
+    tunnel_grp.add_argument("--no-auto-tunnel", dest="auto_tunnel", action="store_false", default=None, help="Disable auto-managed Lavish quick tunnel")
     return parser
 
 
@@ -54,6 +57,8 @@ def _apply_init_config(args: argparse.Namespace, os_mode: str, recommended: str)
         cfg.install_profile = recommended
     if args.wsl_distro is not None:
         cfg.wsl_distro = args.wsl_distro
+    if getattr(args, "auto_tunnel", None) is not None:
+        cfg.auto_tunnel = bool(args.auto_tunnel)
     cfg.updated_at = datetime.now(timezone.utc).isoformat()
     save_machine_config(cfg)
     cache_python_executable()

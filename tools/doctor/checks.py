@@ -15,6 +15,7 @@ import subprocess
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from tools.brigade.tunnel import resolve_cloudflared_binary
 from tools.common.env import detect_os_mode
 from .models import CapabilityEntry, HooksHealthResult, ToolProbeResult
 
@@ -30,6 +31,7 @@ PROBE_BINARIES: Tuple[str, ...] = (
     "npx",
     "chrome-devtools-axi",
     "chrome-dev-tools-axi",
+    "cloudflared",
     "wsl",
 )
 
@@ -49,6 +51,8 @@ def _is_windows_store_stub(path_str: str) -> bool:
 
 
 def _resolve_binary_path(name: str) -> Optional[str]:
+    if name == "cloudflared":
+        return resolve_cloudflared_binary(shutil.which)
     candidates = ("python", "python3") if name == "python" else (name,)
     for candidate in candidates:
         found = shutil.which(candidate)
@@ -244,5 +248,10 @@ def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[Ca
         ("node_runtime", _status_for_tools(probes, ("node",)), "Node.js tooling support", ["node"]),
         ("wsl_bridge", _status_for_tools(probes, ("wsl",)), "Optional Windows-to-WSL2 path/command bridge", ["wsl"]),
     )
+    if "cloudflared" in probes:
+        specs = (
+            *specs,
+            ("public_tunnel", _status_for_tools(probes, ("cloudflared",)), "Optional [PUBLIC PREVIEW] Cloudflare Quick Tunnel for Lavish sessions", ["cloudflared"]),
+        )
     entries = [CapabilityEntry(name=n, status=s, detail=d, required_tools=r) for n, s, d, r in specs]
     return entries, _recommend_profile(probes)

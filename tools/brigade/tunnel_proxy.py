@@ -2,7 +2,8 @@
 """
 Validating-rewrite loopback asyncio HTTP/SSE proxy for Lavish quick tunnels.
 @intent Bind 127.0.0.1:0, enforce TunnelProxyGuard rules, and stream HTTP/SSE
-@concepts cross-os-visual-bridge, atomic-state-store
+@concepts cross-os-visual-bridge, atomic-state-store, managed-lavish-tunnel
+@invariants [INV-BRIGADE-MANAGED-TUNNEL]
 """
 
 import argparse

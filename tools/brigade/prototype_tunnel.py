@@ -2,7 +2,8 @@
 """
 Tunnel lifecycle and status enrichment helpers for Lavish prototype bridge.
 @intent Enrich serve/poll/stop/status outputs with ref-counted quick tunnel state
-@concepts cross-os-visual-bridge, atomic-state-store
+@concepts cross-os-visual-bridge, atomic-state-store, managed-lavish-tunnel
+@invariants [INV-BRIGADE-MANAGED-TUNNEL]
 """
 
 import json

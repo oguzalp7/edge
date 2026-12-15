@@ -19,7 +19,7 @@ The QA Engineer performs end-to-end browser verification of features in `CycleSt
    - The persistent `QA_ENGINEER` acts as the quality architect and brain.
    - Delegates physical clicks, typing, form submissions, and navigations to the built-in `browser` subagent (`TypeName: "browser"`, `Model: "flash"`).
 3. **Lavish-to-Reality Parity & Artifact Sandboxing:**
-   - Inspect approved Lavish prototype (`ticket.lavish_path` or `.lavish/<slug>.html`).
+   - Inspect approved Lavish prototype (`ticket.lavish_path` or `.lavish/<slug>.html`); when active preview URLs are present, surface both `local_url` and `[PUBLIC PREVIEW]` `public_url`.
    - Copy approved prototype to `<Artifact Directory>/browser_sandbox/references/<slug>.html` for subagent inspection.
    - Verify every element, layout, and state in Lavish exists identically in live DOM.
 4. **Tier-1 Console/Smoke Gate (Zero Error Tolerance):**
