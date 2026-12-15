@@ -59,6 +59,9 @@ def register_qa_tier_parsers(subparsers: Any) -> None:
     p_proto.add_argument("--action", required=True, choices=["serve", "poll", "stop", "status"], help="Prototype action")
     p_proto.add_argument("--file", help="Path to .lavish/*.html prototype file")
     p_proto.add_argument("--agent-reply", help="Optional reply text to show in Lavish Editor")
+    proto_tunnel = p_proto.add_mutually_exclusive_group()
+    proto_tunnel.add_argument("--tunnel", dest="tunnel", action="store_true", default=None, help="Force-enable quick tunnel")
+    proto_tunnel.add_argument("--no-tunnel", dest="tunnel", action="store_false", default=None, help="Disable quick tunnel")
 
     p_tier = subparsers.add_parser("tier", help="Edge Brigade tier management (status, switch)")
     p_tier.add_argument("repo", nargs="?", default=".", help="Path to target repository (default: .)")

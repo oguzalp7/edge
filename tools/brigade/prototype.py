@@ -13,8 +13,13 @@ import shutil
 import subprocess
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from tools.brigade.prototype_tunnel import (
+    enrich_status_sessions,
+    post_process_prototype_output,
+    resolve_tunnel_enabled,
+)
 from tools.common import normalize_target_path
-from tools.common.env import detect_os_mode
+from tools.common.env import detect_os_mode, get_wsl_distro
 from tools.common.paths import is_wsl_path, to_wsl_path
 
 _CMD_SCRIPT_RE = re.compile(r'(?:%~dp0|%dp0%)[\\/]([^"\'\s]+\.(?:js|mjs|cjs))', re.IGNORECASE)
@@ -78,9 +83,19 @@ def resolve_prototype_file(
     return html_file, None
 
 
+def probe_wsl_lavish(wsl_bin: str, distro: str = "") -> bool:
+    """Check whether lavish-axi is available inside WSL2 via shell=False."""
+    cmd = [wsl_bin, *(("-d", distro) if distro else ()), "which", "lavish-axi"]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, shell=False, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
 def read_lavish_sessions(state_path: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Read ~/.lavish-axi/state.json sessions in pure Python without spawning subprocesses."""
-    target = state_path or (Path.home() / ".lavish-axi" / "state.json")
+    """Read lavish-axi state.json sessions honoring LAVISH_AXI_STATE_DIR."""
+    env_dir = os.environ.get("LAVISH_AXI_STATE_DIR", "").strip()
+    target = state_path or (Path(env_dir) / "state.json" if env_dir else Path.home() / ".lavish-axi" / "state.json")
     if not target.is_file():
         return []
     try:
@@ -91,13 +106,7 @@ def read_lavish_sessions(state_path: Optional[Path] = None) -> List[Dict[str, An
     if not isinstance(sessions, dict):
         return []
     return [
-        {
-            "id": sid,
-            "file": info.get("file"),
-            "status": info.get("status"),
-            "endedAt": info.get("endedAt"),
-            "endedBy": info.get("endedBy"),
-        }
+        {"id": sid, "file": info.get("file"), "status": info.get("status"), "endedAt": info.get("endedAt"), "endedBy": info.get("endedBy")}
         for sid, info in sessions.items()
         if isinstance(info, dict)
     ]
@@ -131,20 +140,14 @@ def _build_lavish_argv(
 
 
 def _run_prototype_subprocess(
-    cmd_argv: List[str], norm_repo: Path, action: str, timeout: int
+    cmd_argv: List[str], norm_repo: Optional[Path], action: str, timeout: int
 ) -> Tuple[int, str, str]:
-    cwd_arg = str(norm_repo) if norm_repo.exists() else None
+    cwd_arg = str(norm_repo) if (norm_repo is not None and norm_repo.exists()) else None
     eff_timeout = timeout if action == "poll" else 60
     try:
         proc = subprocess.run(
-            cmd_argv,
-            cwd=cwd_arg,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=False,
-            timeout=eff_timeout,
+            cmd_argv, cwd=cwd_arg, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", shell=False, timeout=eff_timeout,
         )
         return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
     except subprocess.TimeoutExpired:
@@ -153,26 +156,41 @@ def _run_prototype_subprocess(
         return 1, "", f"Failed to run prototype action '{action}': {exc}"
 
 
+def _resolve_dispatch(norm_repo: Path) -> Tuple[str, List[str]]:
+    mode, base_argv = resolve_lavish_command(shutil.which)
+    if mode == "artifact" and detect_os_mode() == "windows":
+        wsl_bin = shutil.which("wsl")
+        distro = get_wsl_distro()
+        if wsl_bin and probe_wsl_lavish(wsl_bin, distro):
+            return "wsl", [wsl_bin, *(("-d", distro) if distro else ()), "--cd", to_wsl_path(norm_repo), "lavish-axi"]
+    return mode, base_argv
+
+
 def execute_prototype_action(
     repo_path: Path,
     action: str,
     raw_file: Optional[str] = None,
     agent_reply: Optional[str] = None,
     timeout: int = 3600,
+    tunnel_override: Optional[bool] = None,
 ) -> Tuple[int, str, str]:
     """Execute lavish-axi serve/poll/stop/status with shell=False and HTML artifact fallback."""
     norm_repo = normalize_target_path(repo_path)
     if action == "status":
-        return 0, json.dumps(read_lavish_sessions(), indent=2), ""
+        return 0, json.dumps(enrich_status_sessions(read_lavish_sessions()), indent=2), ""
     html_file: Optional[str] = None
     if action in ("serve", "poll"):
         html_file, err = resolve_prototype_file(norm_repo, raw_file, must_exist=(action == "serve"))
         if err:
             return 1, "", err
-    mode, base_argv = resolve_lavish_command(shutil.which)
+    mode, base_argv = _resolve_dispatch(norm_repo)
     if mode == "artifact":
         return _artifact_fallback_response(action, html_file)
     cmd_argv = _build_lavish_argv(base_argv, action, html_file, agent_reply)
     if cmd_argv is None:
         return 0, "", ""
-    return _run_prototype_subprocess(cmd_argv, norm_repo, action, timeout)
+    rc, out, err = _run_prototype_subprocess(
+        cmd_argv, None if mode == "wsl" else norm_repo, action, timeout
+    )
+    out = post_process_prototype_output(action, rc, out, html_file, tunnel_override)
+    return rc, out, err

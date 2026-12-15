@@ -63,6 +63,7 @@ def cmd_prototype(args: argparse.Namespace) -> int:
         action=args.action,
         raw_file=getattr(args, "file", None),
         agent_reply=getattr(args, "agent_reply", None),
+        tunnel_override=getattr(args, "tunnel", None),
     )
     if stdout:
         print(stdout)
