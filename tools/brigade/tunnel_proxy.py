@@ -8,6 +8,9 @@ Validating-rewrite loopback asyncio HTTP/SSE proxy for Lavish quick tunnels.
 import argparse
 import asyncio
 import json
+import os
+import signal
+import subprocess
 import sys
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
@@ -418,17 +421,44 @@ class TunnelLoopbackProxy:
                 pass
 
 
+def _kill_pid_tree(pid: Optional[int]) -> None:
+    if pid is None or pid <= 0:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
 def main() -> int:
     """CLI entrypoint for standalone proxy worker reading control token from stdin."""
     parser = argparse.ArgumentParser(description="Lavish loopback validating-rewrite proxy")
     parser.add_argument("--target-port", type=int, required=True)
     args = parser.parse_args()
     token = read_control_token_from_stdin()
-    proxy = TunnelLoopbackProxy(target_port=args.target_port, control_token=token)
+    proxy_holder: List[TunnelLoopbackProxy] = []
+
+    def _on_target_dead() -> None:
+        if proxy_holder:
+            _kill_pid_tree(proxy_holder[0].state.cloudflared_pid)
+
+    proxy = TunnelLoopbackProxy(
+        target_port=args.target_port,
+        control_token=token,
+        watchdog_interval=5.0,
+        on_target_dead=_on_target_dead,
+    )
+    proxy_holder.append(proxy)
 
     async def _serve() -> None:
         port = await proxy.start()
-        sys.stdout.write(json.dumps({"proxy_port": port, "pid": sys.executable}) + "\n")
+        sys.stdout.write(json.dumps({"proxy_port": port, "pid": os.getpid()}) + "\n")
         sys.stdout.flush()
         await proxy._stop_event.wait()
 

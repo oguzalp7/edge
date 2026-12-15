@@ -10,13 +10,12 @@ import http.client
 import json
 import os
 from pathlib import Path
-import queue
 import re
 import secrets
 import shutil
 import signal
 import subprocess
-import threading
+import tempfile
 import time
 from typing import Callable, Optional, Tuple
 from urllib.parse import urlsplit
@@ -133,18 +132,38 @@ def lock_proxy_host(
         conn.close()
 
 
-def _pump_stderr_lines(stderr: object, out_queue: "queue.Queue[Optional[str]]") -> None:
-    try:
-        while True:
-            raw = stderr.readline()  # type: ignore[attr-defined]
-            if not raw:
-                break
-            line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-            out_queue.put(line)
-    except Exception:
-        pass
-    finally:
-        out_queue.put(None)
+def _read_stream_until_url(proc: object, deadline: float) -> Tuple[Optional[str], str]:
+    stderr = getattr(proc, "stderr", None)
+    collected: list[str] = []
+    while time.monotonic() < deadline and stderr is not None:
+        raw = stderr.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        collected.append(line)
+        match = _TRYCLOUDFLARE_RE.search(line)
+        if match:
+            return f"https://{match.group(1).lower()}.trycloudflare.com", "".join(collected)
+    return None, "".join(collected)
+
+
+def _poll_log_until_url(proc: object, log_path: Path, deadline: float) -> Tuple[Optional[str], str]:
+    offset = 0
+    collected: list[str] = []
+    while True:
+        if log_path.exists():
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            if len(text) > offset:
+                chunk = text[offset:]
+                offset = len(text)
+                collected.append(chunk)
+                match = _TRYCLOUDFLARE_RE.search(chunk)
+                if match:
+                    return f"https://{match.group(1).lower()}.trycloudflare.com", "".join(collected)
+        if getattr(proc, "poll")() is not None or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    return None, "".join(collected)
 
 
 def _raise_cloudflared_error(stderr_text: str) -> None:
@@ -160,40 +179,33 @@ def spawn_cloudflared_process(
     timeout: float = 15.0,
 ) -> Tuple[int, str]:
     """Spawn cloudflared quick tunnel targeting proxy_port and return (pid, base_url)."""
-    proc = subprocess.Popen(
-        [binary, "tunnel", "--url", f"http://127.0.0.1:{proxy_port}", "--no-autoupdate"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        start_new_session=(os.name != "nt"),
+    log_fh = tempfile.NamedTemporaryFile(
+        mode="w+", encoding="utf-8", prefix="edge-cloudflared-", suffix=".log", delete=False
     )
-    line_queue: queue.Queue[Optional[str]] = queue.Queue()
-    reader_thread = threading.Thread(
-        target=_pump_stderr_lines, args=(proc.stderr, line_queue), daemon=True
-    )
-    reader_thread.start()
+    log_path = Path(log_fh.name)
+    try:
+        proc = subprocess.Popen(
+            [binary, "tunnel", "--url", f"http://127.0.0.1:{proxy_port}", "--no-autoupdate"],
+            stdout=subprocess.DEVNULL,
+            stderr=log_fh,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=(os.name != "nt"),
+        )
+    finally:
+        log_fh.close()
 
     deadline = time.monotonic() + max(0.1, timeout)
-    collected: list[str] = []
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            line = line_queue.get(timeout=remaining)
-        except queue.Empty:
-            break
-        if line is None:
-            break
-        collected.append(line)
-        match = _TRYCLOUDFLARE_RE.search(line)
-        if match:
-            return int(proc.pid), f"https://{match.group(1).lower()}.trycloudflare.com"
+    if getattr(proc, "stderr", None) is not None:
+        base_url, collected = _read_stream_until_url(proc, deadline)
+    else:
+        base_url, collected = _poll_log_until_url(proc, log_path, deadline)
 
+    if base_url is not None:
+        return int(proc.pid), base_url
     kill_process_tree(proc.pid)
-    _raise_cloudflared_error("".join(collected))
+    _raise_cloudflared_error(collected)
     raise RuntimeError("unreachable")
 
 
@@ -322,6 +334,8 @@ def ensure_tunnel_for_session(
             allowed_host=allowed_host,
         )
         saved = _register_new_entry(entry, session_key, file_path, registry_path, lock_timeout)
+        if saved.proxy_pid != proxy_pid:
+            _cleanup_processes(cf_pid, proxy_pid)
         return _active_result(saved, session_key, local_url)
     except CloudflaredRateLimitError as exc:
         _cleanup_processes(cf_pid, proxy_pid)
