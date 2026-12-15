@@ -35,6 +35,7 @@ class MachineConfig:
     wsl_distro: str = ""
     persona_tone: str = "technical"
     updated_at: str = ""
+    auto_tunnel: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class MachineConfig:
             "wsl_distro": self.wsl_distro,
             "persona_tone": self.persona_tone,
             "updated_at": self.updated_at,
+            "auto_tunnel": self.auto_tunnel,
         }
 
     @classmethod
@@ -60,7 +62,26 @@ class MachineConfig:
             wsl_distro=str(data.get("wsl_distro") if data.get("wsl_distro") is not None else defaults.wsl_distro),
             persona_tone=str(data.get("persona_tone") or defaults.persona_tone),
             updated_at=str(data.get("updated_at") if data.get("updated_at") is not None else defaults.updated_at),
+            auto_tunnel=_coerce_bool(data.get("auto_tunnel"), defaults.auto_tunnel),
         )
+
+
+def _coerce_bool(value: Any, default: bool = True) -> bool:
+    """Coerce legacy bool/int/string config values into a strict boolean."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "on"}:
+            return True
+        if normalized in {"false", "0", "no", "off"}:
+            return False
+        return default
+    return bool(value)
 
 
 def is_wsl() -> bool:
@@ -109,7 +130,16 @@ def get_machine_config_path() -> Path:
     return get_edge_home() / "machine.json"
 
 
-def _atomic_write_text(target: Path, content: str) -> Path:
+def get_tunnels_registry_path() -> Path:
+    """Return canonical path to ~/.edge/tunnels.json honoring EDGE_TUNNELS_REGISTRY_FILE."""
+    explicit = os.environ.get("EDGE_TUNNELS_REGISTRY_FILE", "").strip()
+    if explicit:
+        return Path(explicit)
+    return get_edge_home() / "tunnels.json"
+
+
+def atomic_write_text(target: Path, content: str) -> Path:
+    """Atomically write UTF-8 text to target via same-directory temp file and os.replace."""
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target.name}.",
@@ -127,6 +157,9 @@ def _atomic_write_text(target: Path, content: str) -> Path:
             pass
         raise
     return target
+
+
+_atomic_write_text = atomic_write_text
 
 
 def load_machine_config(path: Optional[Path] = None) -> MachineConfig:
