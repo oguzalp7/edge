@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from tools.brigade.tunnel import resolve_cloudflared_binary
 from tools.common.env import detect_os_mode
-from .models import CapabilityEntry, HooksHealthResult, ToolProbeResult
+from .models import PUBLIC_TUNNEL_CAPABILITY, CapabilityEntry, HooksHealthResult, ToolProbeResult
 
 PROBE_BINARIES: Tuple[str, ...] = (
     "python",
@@ -251,7 +251,7 @@ def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[Ca
     if "cloudflared" in probes:
         specs = (
             *specs,
-            ("public_tunnel", _status_for_tools(probes, ("cloudflared",)), "Optional [PUBLIC PREVIEW] Cloudflare Quick Tunnel for Lavish sessions", ["cloudflared"]),
+            (PUBLIC_TUNNEL_CAPABILITY, _status_for_tools(probes, ("cloudflared",)), "Optional [PUBLIC PREVIEW] Cloudflare Quick Tunnel for Lavish sessions", ["cloudflared"]),
         )
     entries = [CapabilityEntry(name=n, status=s, detail=d, required_tools=r) for n, s, d, r in specs]
     return entries, _recommend_profile(probes)
