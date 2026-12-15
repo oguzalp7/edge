@@ -13,6 +13,11 @@ from urllib.parse import urlsplit
 from tools.brigade import tunnel as _tunnel
 from tools.brigade import tunnel_registry
 from tools.common.env import load_machine_config
+from tools.common.paths import to_wsl_path
+
+
+def _normalize_session_file(raw_path: str) -> str:
+    return to_wsl_path(raw_path) if raw_path else ""
 
 
 def resolve_tunnel_enabled(
@@ -76,7 +81,7 @@ def handle_serve_tunnel(
     port, session_key = _parse_session_url(local_url)
     if port is None or not session_key:
         return out
-    file_path = str(session.get("file") or html_file or "")
+    file_path = _normalize_session_file(str(session.get("file") or html_file or ""))
     res = _tunnel.ensure_tunnel_for_session(
         port=port,
         session_key=session_key,
@@ -123,20 +128,29 @@ def handle_poll_tunnel(out: str, html_file: Optional[str]) -> str:
         return out
     url = str(session.get("url") or data.get("local_url") or "")
     port, session_key = _parse_session_url(url)
-    file_path = str(session.get("file") or html_file or "")
-    _tunnel.release_tunnel_session(
-        port=port,
-        session_key=session_key,
-        file_path=file_path or None,
-    )
+    file_path = _normalize_session_file(str(session.get("file") or html_file or ""))
+    try:
+        _tunnel.release_tunnel_session(
+            port=port,
+            session_key=session_key,
+            file_path=file_path or None,
+        )
+    except Exception:
+        pass
     return out
 
 
 def handle_stop_tunnel() -> None:
     """Tear down tunnel for LAVISH_AXI_PORT or default 4387."""
     raw_port = os.environ.get("LAVISH_AXI_PORT", "4387").strip()
-    port = int(raw_port) if raw_port else 4387
-    _tunnel.stop_tunnel_for_port(port)
+    try:
+        port = int(raw_port) if raw_port else 4387
+    except ValueError:
+        port = 4387
+    try:
+        _tunnel.stop_tunnel_for_port(port)
+    except Exception:
+        pass
 
 
 def _find_entry_for_session(
@@ -147,9 +161,10 @@ def _find_entry_for_session(
     for entry in entries.values():
         if sid and sid in entry.sessions:
             return entry
-    if file_path:
+    norm_file = _normalize_session_file(file_path)
+    if norm_file:
         for entry in entries.values():
-            if file_path in entry.sessions.values():
+            if any(_normalize_session_file(val) == norm_file for val in entry.sessions.values()):
                 return entry
     return None
 

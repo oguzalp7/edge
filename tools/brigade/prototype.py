@@ -63,9 +63,9 @@ def resolve_lavish_command(
     return "artifact", []
 
 
-def format_prototype_cli_arg(html_file: Union[Path, str]) -> str:
-    """Format HTML path natively across OSes, translating WSL UNC paths only on Windows."""
-    if detect_os_mode() == "windows" and is_wsl_path(html_file):
+def format_prototype_cli_arg(html_file: Union[Path, str], use_wsl: bool = False) -> str:
+    """Format HTML path natively across OSes, translating WSL UNC or WSL-dispatch paths."""
+    if use_wsl or (detect_os_mode() == "windows" and is_wsl_path(html_file)):
         return to_wsl_path(html_file)
     return str(html_file)
 
@@ -127,13 +127,13 @@ def _artifact_fallback_response(action: str, html_file: Optional[str]) -> Tuple[
 
 
 def _build_lavish_argv(
-    base_argv: List[str], action: str, html_file: Optional[str], agent_reply: Optional[str]
+    base_argv: List[str], action: str, html_file: Optional[str], agent_reply: Optional[str], use_wsl: bool = False
 ) -> Optional[List[str]]:
     if action == "serve" and html_file is not None:
-        return [*base_argv, format_prototype_cli_arg(html_file)]
+        return [*base_argv, format_prototype_cli_arg(html_file, use_wsl=use_wsl)]
     if action == "poll" and html_file is not None:
         extra = ["--agent-reply", agent_reply] if agent_reply else []
-        return [*base_argv, "poll", format_prototype_cli_arg(html_file), *extra]
+        return [*base_argv, "poll", format_prototype_cli_arg(html_file, use_wsl=use_wsl), *extra]
     if action == "stop":
         return [*base_argv, "stop"]
     return None
@@ -186,7 +186,7 @@ def execute_prototype_action(
     mode, base_argv = _resolve_dispatch(norm_repo)
     if mode == "artifact":
         return _artifact_fallback_response(action, html_file)
-    cmd_argv = _build_lavish_argv(base_argv, action, html_file, agent_reply)
+    cmd_argv = _build_lavish_argv(base_argv, action, html_file, agent_reply, use_wsl=(mode == "wsl"))
     if cmd_argv is None:
         return 0, "", ""
     rc, out, err = _run_prototype_subprocess(
