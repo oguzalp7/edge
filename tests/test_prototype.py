@@ -296,3 +296,404 @@ def test_prototype_module_hygiene_sloc_cc_and_ontology_header() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             top = node.module.split(".")[0]
             assert top in stdlib_names or top == "tools"
+
+
+# ---------------------------------------------------------------------------
+# 5. S2 Contracts — CLI Flags, Dual-URL Policy, Fail-Open, Ref-Count, Stop, Status & WSL
+# ---------------------------------------------------------------------------
+
+
+def test_cli_prototype_tunnel_flags_and_cmd_dispatch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    parser_mod = importlib.import_module("tools.brigade.cli_ops.parser")
+    qa_cmds = importlib.import_module("tools.brigade.cli_ops.qa_tier_cmds")
+
+    parser = parser_mod.build_parser()
+
+    ns_default = parser.parse_args(["prototype", str(tmp_path), "--action", "serve", "--file", ".lavish/a.html"])
+    assert ns_default.tunnel is None
+
+    ns_on = parser.parse_args(["prototype", str(tmp_path), "--action", "serve", "--file", ".lavish/a.html", "--tunnel"])
+    assert ns_on.tunnel is True
+
+    ns_off = parser.parse_args(
+        ["prototype", str(tmp_path), "--action", "serve", "--file", ".lavish/a.html", "--no-tunnel"]
+    )
+    assert ns_off.tunnel is False
+
+    # Mutually exclusive flags must fail-fast
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            ["prototype", str(tmp_path), "--action", "serve", "--file", ".lavish/a.html", "--tunnel", "--no-tunnel"]
+        )
+
+    # cmd_prototype forwards tunnel_override to execute_prototype_action
+    forwarded: List[Dict[str, Any]] = []
+
+    def _fake_exec(**kwargs: Any):
+        forwarded.append(kwargs)
+        return 0, "{}", ""
+
+    monkeypatch.setattr(qa_cmds, "execute_prototype_action", _fake_exec)
+    assert qa_cmds.cmd_prototype(ns_on) == 0
+    assert qa_cmds.cmd_prototype(ns_off) == 0
+    assert qa_cmds.cmd_prototype(ns_default) == 0
+    assert [call["tunnel_override"] for call in forwarded] == [True, False, None]
+
+
+def test_serve_dual_url_policy_override_never_wildcard_and_artifact_no_tunnel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+    env_mod = importlib.import_module("tools.common.env")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "card.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>Card</h1>", encoding="utf-8")
+
+    # Policy helper: CLI overrides MachineConfig.auto_tunnel
+    monkeypatch.setenv("EDGE_HOME", str(tmp_path / "edge_home"))
+    env_mod.save_machine_config(env_mod.MachineConfig(auto_tunnel=False))
+    assert proto.resolve_tunnel_enabled(None) is False
+    assert proto.resolve_tunnel_enabled(True) is True
+    env_mod.save_machine_config(env_mod.MachineConfig(auto_tunnel=True))
+    assert proto.resolve_tunnel_enabled(None) is True
+    assert proto.resolve_tunnel_enabled(False) is False
+
+    captured_env: List[Any] = []
+    ensure_calls: List[Dict[str, Any]] = []
+
+    def _fake_run(cmd, **kwargs):
+        captured_env.append(kwargs.get("env"))
+        payload = {
+            "session": {
+                "file": str(html),
+                "url": "http://127.0.0.1:4387/session/key-xyz",
+                "status": "open",
+            },
+            "next_step": "poll",
+        }
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+    def _fake_ensure(port: int, session_key: str, file_path: str = "", **kwargs: Any):
+        ensure_calls.append({"port": port, "session_key": session_key, "file_path": file_path, **kwargs})
+        return tunnel_mod.TunnelResult(
+            tunnel_status="active",
+            local_url=kwargs.get("local_url", ""),
+            public_url=f"https://quick-fox.trycloudflare.com/session/{session_key}",
+            public_preview_label="[PUBLIC PREVIEW]",
+            port=port,
+            proxy_port=52000,
+        )
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(tunnel_mod, "ensure_tunnel_for_session", _fake_ensure)
+
+    rc, out, err = proto.execute_prototype_action(repo, "serve", ".lavish/card.html", tunnel_override=True)
+    assert rc == 0, err
+    data = json.loads(out)
+    assert data["local_url"] == "http://127.0.0.1:4387/session/key-xyz"
+    assert data["public_url"] == "https://quick-fox.trycloudflare.com/session/key-xyz"
+    assert data["public_preview_label"] == "[PUBLIC PREVIEW]"
+    assert data["tunnel_status"] == "active"
+    assert ensure_calls[0]["port"] == 4387
+    assert ensure_calls[0]["session_key"] == "key-xyz"
+    assert ensure_calls[0]["tunnel_enabled"] is True
+    # Security invariant: NEVER set LAVISH_AXI_ALLOWED_HOSTS=*
+    for env_dict in captured_env:
+        assert not (isinstance(env_dict, dict) and env_dict.get("LAVISH_AXI_ALLOWED_HOSTS") == "*")
+
+    # Artifact fallback mode NEVER spawns a tunnel
+    ensure_calls.clear()
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("artifact", []))
+    rc_art, out_art, _ = proto.execute_prototype_action(repo, "serve", ".lavish/card.html", tunnel_override=True)
+    assert rc_art == 0
+    assert json.loads(out_art)["mode"] == "artifact"
+    assert ensure_calls == []
+
+
+@pytest.mark.parametrize("fail_status", ["unavailable", "rate_limited", "error", "disabled"])
+def test_serve_fail_open_statuses_return_exit_zero_with_local_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fail_status: str
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "modal.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<p>Modal</p>", encoding="utf-8")
+
+    local_url = "http://127.0.0.1:4387/session/sess-fo"
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd,
+            0,
+            json.dumps({"session": {"file": str(html), "url": local_url, "status": "open"}}),
+            "",
+        ),
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "ensure_tunnel_for_session",
+        lambda *a, **kw: tunnel_mod.TunnelResult(
+            tunnel_status=fail_status,
+            local_url=local_url,
+            public_url=None,
+            warning=f"status={fail_status}",
+            port=4387,
+        ),
+    )
+
+    rc, out, _ = proto.execute_prototype_action(
+        repo, "serve", ".lavish/modal.html", tunnel_override=(fail_status != "disabled")
+    )
+    assert rc == 0
+    parsed = json.loads(out)
+    assert parsed["local_url"] == local_url
+    assert parsed["tunnel_status"] == fail_status
+    assert not parsed.get("public_url")
+
+
+def test_two_session_ref_count_and_poll_auto_teardown_with_file_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+    reg_mod = importlib.import_module("tools.brigade.tunnel_registry")
+
+    monkeypatch.setenv("EDGE_HOME", str(tmp_path / "edge_home"))
+    repo = tmp_path / "repo"
+    f1 = repo / ".lavish" / "one.html"
+    f2 = repo / ".lavish" / "two.html"
+    f1.parent.mkdir(parents=True)
+    f1.write_text("<h1>1</h1>", encoding="utf-8")
+    f2.write_text("<h1>2</h1>", encoding="utf-8")
+
+    proxy_spawns: List[int] = []
+    cf_spawns: List[int] = []
+    killed_pids: List[int] = []
+
+    monkeypatch.setattr(tunnel_mod, "resolve_cloudflared_binary", lambda: "/usr/bin/cloudflared")
+    monkeypatch.setattr(
+        tunnel_mod,
+        "start_proxy_process",
+        lambda port, _tok: (proxy_spawns.append(port) or 8101, 58101),
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "spawn_cloudflared_process",
+        lambda _bin, pport, timeout=15.0: (cf_spawns.append(pport) or 8102, "https://shared-owl.trycloudflare.com"),
+    )
+    monkeypatch.setattr(tunnel_mod, "lock_proxy_host", lambda *a, **kw: True)
+    monkeypatch.setattr(tunnel_mod, "kill_process_tree", lambda pid: killed_pids.append(pid))
+    monkeypatch.setattr(reg_mod, "is_pid_alive", lambda pid: pid in {8101, 8102})
+    monkeypatch.setattr(reg_mod, "check_proxy_health", lambda port: port == 58101)
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+
+    responses = iter(
+        [
+            json.dumps({"session": {"file": str(f1), "url": "http://127.0.0.1:4387/session/s1", "status": "open"}}),
+            json.dumps({"session": {"file": str(f2), "url": "http://127.0.0.1:4387/session/s2", "status": "open"}}),
+            json.dumps({"session": {"file": str(f1), "url": "http://127.0.0.1:4387/session/s1", "session_ended": False}}),
+            json.dumps({"session": {"file": str(f1), "url": "http://127.0.0.1:4387/session/s1", "session_ended": True}}),
+            # Deliberately omit port, url, session_key, and file -> forces file_path fallback match!
+            json.dumps({"session": {"status": "ended"}}),
+        ]
+    )
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, next(responses), "")
+    )
+
+    rc1, out1, _ = proto.execute_prototype_action(repo, "serve", ".lavish/one.html", tunnel_override=True)
+    rc2, out2, _ = proto.execute_prototype_action(repo, "serve", ".lavish/two.html", tunnel_override=True)
+    assert rc1 == 0 and rc2 == 0
+    assert json.loads(out1)["public_url"] == "https://shared-owl.trycloudflare.com/session/s1"
+    assert json.loads(out2)["public_url"] == "https://shared-owl.trycloudflare.com/session/s2"
+    assert len(proxy_spawns) == 1 and len(cf_spawns) == 1
+
+    # Non-ended poll keeps both sessions and tunnel alive
+    rc_p0, _, _ = proto.execute_prototype_action(repo, "poll", ".lavish/one.html")
+    assert rc_p0 == 0 and killed_pids == []
+
+    # Ending session 1 keeps tunnel alive for session 2
+    rc_p1, _, _ = proto.execute_prototype_action(repo, "poll", ".lavish/one.html")
+    assert rc_p1 == 0 and killed_pids == []
+    assert list(reg_mod.load_registry()["4387"].sessions.keys()) == ["s2"]
+
+    # Ending session 2 without port/key/file in poll JSON uses file_path fallback & tears down tunnel
+    rc_p2, _, _ = proto.execute_prototype_action(repo, "poll", ".lavish/two.html")
+    assert rc_p2 == 0
+    assert set(killed_pids) == {8101, 8102}
+    assert reg_mod.load_registry() == {}
+
+
+def test_stop_teardown_honors_lavish_axi_port_and_default_4387(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+    stopped_ports: List[int] = []
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, '{"stopped": true}', "")
+    )
+    monkeypatch.setattr(tunnel_mod, "stop_tunnel_for_port", lambda port=4387, **kw: stopped_ports.append(port) or True)
+
+    monkeypatch.delenv("LAVISH_AXI_PORT", raising=False)
+    rc1, _, _ = proto.execute_prototype_action(tmp_path, "stop")
+    assert rc1 == 0
+
+    monkeypatch.setenv("LAVISH_AXI_PORT", "4399")
+    rc2, _, _ = proto.execute_prototype_action(tmp_path, "stop")
+    assert rc2 == 0
+    assert stopped_ports == [4387, 4399]
+
+
+def test_status_preserves_list_schema_reaps_orphans_and_attaches_tunnel_info(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    reg_mod = importlib.import_module("tools.brigade.tunnel_registry")
+
+    monkeypatch.setenv("EDGE_HOME", str(tmp_path / "edge_home"))
+    state_dir = tmp_path / "custom_lavish_state"
+    state_dir.mkdir(parents=True)
+    monkeypatch.setenv("LAVISH_AXI_STATE_DIR", str(state_dir))
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {
+                "sessions": {
+                    "sess-live": {"file": "/work/live.html", "status": "open"},
+                    "sess-ended": {"file": "/work/ended.html", "status": "ended", "endedBy": "user"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    live_entry = reg_mod.TunnelEntry(
+        port=4387,
+        proxy_port=59001,
+        proxy_pid=3001,
+        cloudflared_pid=3002,
+        public_base_url="https://bright-fox.trycloudflare.com",
+        allowed_host="bright-fox.trycloudflare.com",
+        sessions={"sess-live": "/work/live.html"},
+    )
+    dead_entry = reg_mod.TunnelEntry(
+        port=4399,
+        proxy_port=59099,
+        proxy_pid=9991,
+        cloudflared_pid=9992,
+        public_base_url="https://dead-owl.trycloudflare.com",
+        allowed_host="dead-owl.trycloudflare.com",
+        sessions={"sess-orphan": "/work/orphan.html"},
+    )
+    reg_mod.save_registry({"4387": live_entry, "4399": dead_entry})
+    monkeypatch.setattr(reg_mod, "is_pid_alive", lambda pid: pid in {3001, 3002})
+    monkeypatch.setattr(reg_mod, "check_proxy_health", lambda port: port == 59001)
+
+    rc, out, _ = proto.execute_prototype_action(tmp_path, "status")
+    assert rc == 0
+    parsed = json.loads(out)
+    assert isinstance(parsed, list), "status MUST preserve top-level JSON list schema"
+    by_id = {item["id"]: item for item in parsed}
+    assert set(by_id.keys()) == {"sess-live", "sess-ended"}
+
+    # Dead registry entry 4399 must be reaped
+    assert list(reg_mod.load_registry().keys()) == ["4387"]
+
+    # Active session receives enriched tunnel metadata
+    live_tunnel = by_id["sess-live"].get("tunnel")
+    assert isinstance(live_tunnel, dict)
+    assert live_tunnel["public_url"] == "https://bright-fox.trycloudflare.com/session/sess-live"
+    assert live_tunnel["public_base_url"] == "https://bright-fox.trycloudflare.com"
+    assert live_tunnel["public_preview_label"] == "[PUBLIC PREVIEW]"
+    assert live_tunnel["tunnel_status"] == "active"
+    assert not by_id["sess-ended"].get("tunnel")
+
+
+def test_read_lavish_sessions_honors_state_dir_env_and_windows_wsl_dispatch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    # 1) LAVISH_AXI_STATE_DIR override
+    custom_dir = tmp_path / "lavish_env_state"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "state.json").write_text(
+        json.dumps({"sessions": {"env-s1": {"file": "/work/env.html", "status": "open"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LAVISH_AXI_STATE_DIR", str(custom_dir))
+    sessions = proto.read_lavish_sessions()
+    assert len(sessions) == 1 and sessions[0]["id"] == "env-s1"
+
+    # 2) Windows caller targeting WSL-only lavish-axi dispatches via wsl (shell=False) + caller-namespace tunnel
+    captured_cmds: List[Dict[str, Any]] = []
+    ensure_ports: List[int] = []
+
+    def _fake_which(name: str) -> str | None:
+        return "C:/Windows/System32/wsl.exe" if name == "wsl" else None
+
+    def _fake_run(cmd, **kwargs):
+        captured_cmds.append({"cmd": cmd, "kwargs": kwargs})
+        payload = {
+            "session": {
+                "file": "/home/alice/app/.lavish/view.html",
+                "url": "http://127.0.0.1:4387/session/wsl-k1",
+                "status": "open",
+            }
+        }
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+    def _fake_ensure(port: int, session_key: str, file_path: str = "", **kwargs: Any):
+        ensure_ports.append(port)
+        return tunnel_mod.TunnelResult(
+            tunnel_status="active",
+            local_url=kwargs.get("local_url", ""),
+            public_url=f"https://wsl-bridge.trycloudflare.com/session/{session_key}",
+            public_preview_label="[PUBLIC PREVIEW]",
+            port=port,
+            proxy_port=53333,
+        )
+
+    monkeypatch.setattr(proto, "detect_os_mode", lambda: "windows")
+    monkeypatch.setenv("EDGE_WSL_DISTRO", "Ubuntu-24.04")
+    monkeypatch.setattr(proto, "probe_wsl_lavish", lambda *_a, **_kw: True)
+    monkeypatch.setattr(shutil, "which", _fake_which)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(tunnel_mod, "ensure_tunnel_for_session", _fake_ensure)
+    monkeypatch.setattr(proto, "resolve_prototype_file", lambda _r, _f, must_exist=True: (
+        "//wsl.localhost/Ubuntu-24.04/home/alice/app/.lavish/view.html",
+        None,
+    ))
+
+    rc, out, err = proto.execute_prototype_action(
+        Path("//wsl.localhost/Ubuntu-24.04/home/alice/app"),
+        "serve",
+        ".lavish/view.html",
+        tunnel_override=True,
+    )
+    assert rc == 0, err
+    assert len(captured_cmds) == 1
+    cmd = captured_cmds[0]["cmd"]
+    assert isinstance(cmd, list)
+    assert not captured_cmds[0]["kwargs"].get("shell", False)
+    assert "wsl" in cmd[0].lower()
+    assert "-d" in cmd and "Ubuntu-24.04" in cmd
+    assert "lavish-axi" in cmd
+    assert "/home/alice/app/.lavish/view.html" in cmd
+    # Tunnel runs in caller OS namespace targeting 127.0.0.1:4387 (WSL2 localhostForwarding)
+    assert ensure_ports == [4387]
+    assert json.loads(out)["public_url"] == "https://wsl-bridge.trycloudflare.com/session/wsl-k1"
