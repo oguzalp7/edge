@@ -17,6 +17,7 @@ _PLUGIN_ROOT = str(Path(__file__).resolve().parents[2])
 if _PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, _PLUGIN_ROOT)
 
+from tools.common.console import setup_utf8_console
 from tools.common.env import (
     MachineConfig,
     cache_python_executable,
@@ -101,6 +102,7 @@ def _format_human_report(report: DoctorReport) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entrypoint returning 0 when hooks are healthy and 1 otherwise."""
+    setup_utf8_console()
     parser = _build_parser()
     args = parser.parse_args(argv)
     report = run_doctor(args)

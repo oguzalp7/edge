@@ -279,7 +279,30 @@ def _read_stdin_payload() -> Dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _ensure_utf8_stdio() -> None:
+    """Reconfigure stdio streams to UTF-8 on Windows to prevent legacy codepage crashes."""
+    if sys.platform != "win32":
+        return
+    for stream_name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _emit_json(result: Dict[str, Any]) -> None:
+    """Emit JSON result to stdout, falling back to ASCII-escaped JSON on encoding errors."""
+    try:
+        print(json.dumps(result, ensure_ascii=False))
+    except UnicodeEncodeError:
+        print(json.dumps(result, ensure_ascii=True))
+
+
 def main() -> None:
+    _ensure_utf8_stdio()
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre_tool"
     try:
         payload = _read_stdin_payload()
@@ -287,7 +310,7 @@ def main() -> None:
         result = _delegate_to_guard(mode, payload) if enforced else _fail_open_response(mode)
     except Exception:
         result = _fail_open_response(mode)
-    print(json.dumps(result, ensure_ascii=False))
+    _emit_json(result)
 
 
 if __name__ == "__main__":

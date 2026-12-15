@@ -15,6 +15,7 @@ root_dir = Path(__file__).resolve().parent.parent.parent
 if str(root_dir) not in sys.path:
     sys.path.insert(0, str(root_dir))
 
+from tools.common.console import setup_utf8_console
 from tools.common.paths import normalize_target_path
 from tools.drift.models import (
     DriftCheckResult,
@@ -289,6 +290,7 @@ def run_drift(argv: Optional[List[str]] = None) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Main execution function."""
+    setup_utf8_console()
     return run_drift(argv)
 
 
