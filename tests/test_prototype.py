@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 
@@ -697,3 +697,388 @@ def test_read_lavish_sessions_honors_state_dir_env_and_windows_wsl_dispatch(
     # Tunnel runs in caller OS namespace targeting 127.0.0.1:4387 (WSL2 localhostForwarding)
     assert ensure_ports == [4387]
     assert json.loads(out)["public_url"] == "https://wsl-bridge.trycloudflare.com/session/wsl-k1"
+
+
+# ---------------------------------------------------------------------------
+# 6. S4 Contracts — TOON (lavish-axi 0.1.62 YAML-like) Parser & Enrichment
+# ---------------------------------------------------------------------------
+
+
+def _extract_toon_section(raw: str, section_name: str) -> Dict[str, str]:
+    """Parse indented key: value entries under a top-level TOON section header."""
+    in_section = False
+    found = False
+    fields: Dict[str, str] = {}
+    for line in raw.splitlines():
+        if not in_section:
+            if line.strip() == f"{section_name}:" and not line.startswith((" ", "\t")):
+                in_section = True
+                found = True
+            continue
+        if not line.strip():
+            continue
+        if not line.startswith((" ", "\t")):
+            break
+        stripped = line.strip()
+        if ":" in stripped:
+            key, val = stripped.split(":", 1)
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            fields[key.strip()] = val
+    assert found, f"Expected top-level '{section_name}:' TOON section in output:\n{raw}"
+    return fields
+
+
+@pytest.mark.parametrize(
+    ("url_line", "file_line", "expected_file"),
+    [
+        (
+            '  url: "http://127.0.0.1:4387/session/2eba9a6ceac044c3"',
+            "  file: /mnt/c/path/smoke.html",
+            "/mnt/c/path/smoke.html",
+        ),
+        (
+            "  url: http://127.0.0.1:4387/session/2eba9a6ceac044c3",
+            '  file: "C:/path/smoke.html"',
+            "/mnt/c/path/smoke.html",
+        ),
+    ],
+    ids=["quoted-url-posix-file", "unquoted-url-windows-file"],
+)
+def test_toon_serve_active_tunnel_parses_quoted_and_unquoted_url_and_appends_block(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    url_line: str,
+    file_line: str,
+    expected_file: str,
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "smoke.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>Smoke</h1>", encoding="utf-8")
+
+    local_url = "http://127.0.0.1:4387/session/2eba9a6ceac044c3"
+    toon_stdout = "\n".join(
+        [
+            "session:",
+            file_line,
+            url_line,
+            "  status: opened",
+            'next_step: "Do not respond until polling completes."',
+        ]
+    )
+    ensure_calls: List[Dict[str, Any]] = []
+
+    def _fake_ensure(port: int, session_key: str, file_path: str = "", **kwargs: Any):
+        ensure_calls.append({"port": port, "session_key": session_key, "file_path": file_path, **kwargs})
+        return tunnel_mod.TunnelResult(
+            tunnel_status="active",
+            local_url=kwargs.get("local_url", ""),
+            public_url=f"https://swift-fox.trycloudflare.com/session/{session_key}",
+            public_preview_label="[PUBLIC PREVIEW]",
+            port=port,
+            proxy_port=52001,
+        )
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, toon_stdout, "")
+    )
+    monkeypatch.setattr(tunnel_mod, "ensure_tunnel_for_session", _fake_ensure)
+
+    rc, out, err = proto.execute_prototype_action(repo, "serve", ".lavish/smoke.html", tunnel_override=True)
+    assert rc == 0, err
+    assert len(ensure_calls) == 1
+    assert ensure_calls[0]["port"] == 4387
+    assert ensure_calls[0]["session_key"] == "2eba9a6ceac044c3"
+    assert ensure_calls[0]["file_path"] == expected_file
+    assert ensure_calls[0]["local_url"] == local_url
+    assert ensure_calls[0]["tunnel_enabled"] is True
+
+    # Original TOON stdout preserved verbatim and tunnel: block appended
+    assert out.startswith(toon_stdout), f"Original TOON stdout must be preserved verbatim:\n{out}"
+    tunnel_fields = _extract_toon_section(out, "tunnel")
+    assert tunnel_fields.get("local_url") == local_url
+    assert tunnel_fields.get("public_url") == "https://swift-fox.trycloudflare.com/session/2eba9a6ceac044c3"
+    assert tunnel_fields.get("public_preview_label") == "[PUBLIC PREVIEW]"
+    assert tunnel_fields.get("tunnel_status") == "active"
+    assert 'public_preview_label: "[PUBLIC PREVIEW]"' in out
+    assert "tunnel_status: active" in out
+
+
+@pytest.mark.parametrize(
+    ("fail_status", "warning"),
+    [
+        ("unavailable", "cloudflared binary not found"),
+        ("rate_limited", "cloudflare 429 rate limited"),
+        ("disabled", None),
+    ],
+)
+def test_toon_serve_fail_open_appends_tunnel_block_without_public_url(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fail_status: str,
+    warning: Optional[str],
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "smoke.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>Smoke</h1>", encoding="utf-8")
+
+    local_url = "http://127.0.0.1:4387/session/2eba9a6ceac044c3"
+    toon_stdout = "\n".join(
+        [
+            "session:",
+            "  file: /mnt/c/path/smoke.html",
+            f'  url: "{local_url}"',
+            "  status: opened",
+            'next_step: "Do not respond..."',
+        ]
+    )
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, toon_stdout, "")
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "ensure_tunnel_for_session",
+        lambda *a, **kw: tunnel_mod.TunnelResult(
+            tunnel_status=fail_status,
+            local_url=local_url,
+            public_url=None,
+            warning=warning,
+            port=4387,
+        ),
+    )
+
+    rc, out, err = proto.execute_prototype_action(
+        repo, "serve", ".lavish/smoke.html", tunnel_override=(fail_status != "disabled")
+    )
+    assert rc == 0, err
+    assert out.startswith(toon_stdout)
+    tunnel_fields = _extract_toon_section(out, "tunnel")
+    assert tunnel_fields.get("local_url") == local_url
+    assert tunnel_fields.get("tunnel_status") == fail_status
+    assert "public_url" not in tunnel_fields
+    assert "public_preview_label" not in tunnel_fields
+    if warning is not None:
+        assert tunnel_fields.get("tunnel_warning") == warning
+    else:
+        assert "tunnel_warning" not in tunnel_fields
+
+
+@pytest.mark.parametrize(
+    ("toon_stdout", "expected_file"),
+    [
+        (
+            "\n".join(
+                [
+                    "session:",
+                    "  file: C:/path/smoke.html",
+                    "  status: feedback",
+                    "  session_ended: true",
+                    "  ended_by: user",
+                    'prompts[1]: "Looks good!"',
+                    'next_step: "Proceed."',
+                ]
+            ),
+            "/mnt/c/path/smoke.html",
+        ),
+        (
+            "\n".join(
+                [
+                    "session:",
+                    "  file: /mnt/c/path/smoke.html",
+                    "  status: ended",
+                    "  ended_by: user",
+                    'next_step: "Session ended."',
+                ]
+            ),
+            "/mnt/c/path/smoke.html",
+        ),
+        (
+            "\n".join(
+                [
+                    "session:",
+                    "  status: ended",
+                    "  ended_by: user",
+                    'next_step: "Session ended without file field."',
+                ]
+            ),
+            None,
+        ),
+    ],
+    ids=["feedback-session-ended-true", "status-ended-with-file", "status-ended-fallback-html-file"],
+)
+def test_toon_poll_ended_triggers_release_with_normalized_file_and_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toon_stdout: str,
+    expected_file: Optional[str],
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+    paths_mod = importlib.import_module("tools.common.paths")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "smoke.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>Smoke</h1>", encoding="utf-8")
+
+    release_calls: List[Dict[str, Any]] = []
+
+    def _fake_release(
+        port: Optional[int] = None,
+        session_key: Optional[str] = None,
+        file_path: Optional[str] = None,
+        **kwargs: Any,
+    ) -> bool:
+        release_calls.append({"port": port, "session_key": session_key, "file_path": file_path, **kwargs})
+        return True
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, toon_stdout, "")
+    )
+    monkeypatch.setattr(tunnel_mod, "release_tunnel_session", _fake_release)
+
+    rc, out, err = proto.execute_prototype_action(repo, "poll", ".lavish/smoke.html")
+    assert rc == 0, err
+    assert out == toon_stdout
+    assert len(release_calls) == 1
+    assert release_calls[0]["port"] is None
+    assert release_calls[0]["session_key"] is None
+    expected_resolved = expected_file if expected_file is not None else paths_mod.to_wsl_path(str(html))
+    assert release_calls[0]["file_path"] == expected_resolved
+
+
+@pytest.mark.parametrize(
+    "toon_stdout",
+    [
+        "\n".join(
+            [
+                "session:",
+                "  file: /mnt/c/path/smoke.html",
+                "  status: waiting",
+                'next_step: "Keep polling until session_ended: true or status: ended appears."',
+            ]
+        ),
+        "\n".join(
+            [
+                "session:",
+                "  file: /mnt/c/path/smoke.html",
+                "  status: feedback",
+                'prompts[1]: "Please tweak padding."',
+                'next_step: "Apply edits and keep polling until session_ended: true or status: ended."',
+            ]
+        ),
+        "\n".join(
+            [
+                "session:",
+                "  file: /mnt/c/path/smoke.html",
+                "  status: feedback",
+                "  session_ended: false",
+                "prompts[1]:",
+                "  session_ended: true",
+                "  status: ended",
+                'next_step: "Do not release on prose containing session_ended: true or status: ended."',
+            ]
+        ),
+    ],
+    ids=["waiting-with-prose", "feedback-without-ended-flag", "session-ended-false-with-nested-decoy"],
+)
+def test_toon_poll_not_ended_ignores_prose_substrings_and_does_not_release(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toon_stdout: str,
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "smoke.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>Smoke</h1>", encoding="utf-8")
+
+    release_calls: List[Dict[str, Any]] = []
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, toon_stdout, "")
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "release_tunnel_session",
+        lambda *a, **kw: release_calls.append({"args": a, "kwargs": kw}) or True,
+    )
+
+    rc, out, err = proto.execute_prototype_action(repo, "poll", ".lavish/smoke.html")
+    assert rc == 0, err
+    assert out == toon_stdout
+    assert release_calls == [], f"Non-ended TOON poll must NOT release tunnel: {release_calls}"
+
+
+def test_json_serve_and_poll_behavior_preserved_alongside_toon_support(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proto = _load_prototype()
+    tunnel_mod = importlib.import_module("tools.brigade.tunnel")
+
+    repo = tmp_path / "repo"
+    html = repo / ".lavish" / "json_parity.html"
+    html.parent.mkdir(parents=True)
+    html.write_text("<h1>JSON Parity</h1>", encoding="utf-8")
+
+    local_url = "http://127.0.0.1:4387/session/json-k1"
+    release_calls: List[Dict[str, Any]] = []
+    responses = iter(
+        [
+            json.dumps({"session": {"file": str(html), "url": local_url, "status": "open"}}),
+            json.dumps({"session": {"file": str(html), "status": "feedback", "session_ended": False}}),
+            json.dumps({"session": {"file": str(html), "status": "feedback", "session_ended": True}}),
+        ]
+    )
+
+    monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("cli", ["/usr/bin/lavish-axi"]))
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, next(responses), "")
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "ensure_tunnel_for_session",
+        lambda port, session_key, **_kw: tunnel_mod.TunnelResult(
+            tunnel_status="active",
+            local_url=local_url,
+            public_url=f"https://json-parity.trycloudflare.com/session/{session_key}",
+            public_preview_label="[PUBLIC PREVIEW]",
+            port=port,
+            proxy_port=52009,
+        ),
+    )
+    monkeypatch.setattr(
+        tunnel_mod,
+        "release_tunnel_session",
+        lambda **kw: release_calls.append(kw) or True,
+    )
+
+    rc_s, out_s, err_s = proto.execute_prototype_action(repo, "serve", ".lavish/json_parity.html", tunnel_override=True)
+    assert rc_s == 0, err_s
+    parsed = json.loads(out_s)
+    assert parsed["local_url"] == local_url
+    assert parsed["public_url"] == "https://json-parity.trycloudflare.com/session/json-k1"
+    assert parsed["public_preview_label"] == "[PUBLIC PREVIEW]"
+    assert parsed["tunnel_status"] == "active"
+
+    rc_p1, _, _ = proto.execute_prototype_action(repo, "poll", ".lavish/json_parity.html")
+    assert rc_p1 == 0 and release_calls == []
+
+    rc_p2, _, _ = proto.execute_prototype_action(repo, "poll", ".lavish/json_parity.html")
+    assert rc_p2 == 0 and len(release_calls) == 1
+
