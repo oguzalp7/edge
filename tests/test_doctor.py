@@ -524,3 +524,106 @@ def test_slice3_ontology_alignment_and_zero_code_leaks() -> None:
     assert not report.skipped
     assert not report.has_errors, f"Ontology errors: {report.issues}"
     assert report.issues == [], f"Ontology issues found: {report.issues}"
+
+
+# ---------------------------------------------------------------------------
+# 5. Issue #22 S3 — cloudflared Probe, public_tunnel Capability & auto_tunnel Init
+# ---------------------------------------------------------------------------
+
+
+def test_doctor_probes_cloudflared_via_shared_resolver_including_local_bin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    checks = importlib.import_module("tools.doctor.checks")
+    assert "cloudflared" in checks.PROBE_BINARIES
+
+    # Simulate cloudflared absent on PATH but installed in ~/.local/bin/cloudflared
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    cf_bin = local_bin / "cloudflared"
+    cf_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "cloudflared version 2025.4.0\n", ""),
+    )
+
+    res = checks.probe_binary("cloudflared")
+    assert res.available is True
+    assert res.path == str(cf_bin)
+    assert "2025.4.0" in res.version
+
+    all_tools = checks.probe_all_tools()
+    assert "cloudflared" in all_tools
+    assert all_tools["cloudflared"].available is True
+
+
+def test_doctor_public_tunnel_capability_native_vs_passive_non_blocking() -> None:
+    checks = importlib.import_module("tools.doctor.checks")
+    models = importlib.import_module("tools.doctor.models")
+
+    full_tools = (
+        "python",
+        "git",
+        "node",
+        "uv",
+        "gh",
+        "gh-axi",
+        "treehouse",
+        "lavish-axi",
+        "chrome-devtools-axi",
+    )
+
+    # With cloudflared available -> public_tunnel is "native", profile stays "full"
+    probes_with_cf = _make_probes(models, full_tools)
+    probes_with_cf["cloudflared"] = models.ToolProbeResult(
+        name="cloudflared", available=True, path="/usr/local/bin/cloudflared", version="2025.4.0"
+    )
+    caps_with_cf, prof_with_cf = _unpack_capability_matrix(checks.build_capability_matrix(probes_with_cf))
+    by_name_with = {c["name"]: c for c in caps_with_cf}
+    assert "public_tunnel" in by_name_with
+    assert by_name_with["public_tunnel"]["status"] == "native"
+    assert prof_with_cf == "full"
+
+    # Without cloudflared -> public_tunnel degrades to "passive", NEVER downgrades readiness/profile
+    probes_no_cf = _make_probes(models, full_tools)
+    probes_no_cf["cloudflared"] = models.ToolProbeResult(name="cloudflared", available=False)
+    caps_no_cf, prof_no_cf = _unpack_capability_matrix(checks.build_capability_matrix(probes_no_cf))
+    by_name_no = {c["name"]: c for c in caps_no_cf}
+    assert "public_tunnel" in by_name_no
+    assert by_name_no["public_tunnel"]["status"] == "passive"
+    assert prof_no_cf == "full"
+
+
+def test_doctor_init_auto_tunnel_flags_and_mutually_exclusive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _isolate_doctor_env(monkeypatch, tmp_path)
+    doctor_cli = importlib.import_module("tools.doctor.cli")
+    env_mod = importlib.import_module("tools.common.env")
+    cfg_file = paths["edge_home"] / "machine.json"
+
+    # 1. Default --init persists auto_tunnel=True
+    rc_def = doctor_cli.main(["--init", "--json"])
+    capsys.readouterr()
+    assert rc_def == 0
+    assert env_mod.load_machine_config(cfg_file).auto_tunnel is True
+
+    # 2. --init --no-auto-tunnel persists auto_tunnel=False
+    rc_off = doctor_cli.main(["--init", "--no-auto-tunnel", "--json"])
+    capsys.readouterr()
+    assert rc_off == 0
+    assert env_mod.load_machine_config(cfg_file).auto_tunnel is False
+
+    # 3. --init --auto-tunnel restores auto_tunnel=True
+    rc_on = doctor_cli.main(["--init", "--auto-tunnel", "--json"])
+    capsys.readouterr()
+    assert rc_on == 0
+    assert env_mod.load_machine_config(cfg_file).auto_tunnel is True
+
+    # 4. Mutually exclusive flags fail fast
+    with pytest.raises(SystemExit):
+        doctor_cli.main(["--init", "--auto-tunnel", "--no-auto-tunnel"])
