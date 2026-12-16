@@ -84,7 +84,19 @@ def validate_shared_repo_branch_guard(
     issue_assignee: str = "",
 ) -> Tuple[bool, str]:
     """Enforce `feat/i<num>-` or `feat/<node_id>-` branch prefix and issue claim on shared repos."""
-    raise NotImplementedError("validate_shared_repo_branch_guard is not implemented yet")
+    if not is_shared_repo:
+        return True, ""
+
+    if re.match(r"^feat/i\d+-", branch_name):
+        claimed = ("status:in-progress" in issue_labels) or bool(issue_assignee.strip())
+        if not claimed:
+            return False, "Shared-repo issue branch requires 'status:in-progress' label or non-empty assignee"
+        return True, ""
+
+    if node_id and branch_name.startswith(f"feat/{node_id}-"):
+        return True, ""
+
+    return False, f"Shared-repo branch {branch_name!r} must start with 'feat/i<num>-' or 'feat/{node_id}-'"
 
 
 def acquire_worktree(
@@ -92,8 +104,25 @@ def acquire_worktree(
     branch_name: str,
     lease_holder: str = "edge-brigade",
     timeout: int = 60,
+    *,
+    is_shared_repo: bool = False,
+    node_id: str = "",
+    issue_number: Optional[int] = None,
+    issue_labels: Sequence[str] = (),
+    issue_assignee: str = "",
 ) -> Tuple[bool, str, str]:
     """Acquire an isolated worktree via Treehouse primary or native git worktree fallback."""
+    guard_ok, guard_err = validate_shared_repo_branch_guard(
+        branch_name,
+        is_shared_repo=is_shared_repo,
+        node_id=node_id,
+        issue_number=issue_number,
+        issue_labels=issue_labels,
+        issue_assignee=issue_assignee,
+    )
+    if not guard_ok:
+        return False, "", guard_err
+
     norm_repo = normalize_target_path(repo_path)
     if not norm_repo.exists():
         return False, "", f"Target repository does not exist: {norm_repo}"

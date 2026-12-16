@@ -36,6 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     parser.add_argument("--init", action="store_true", help="Write ~/.edge/machine.json and cache Python path")
+    parser.add_argument("--preflight", action="store_true", help="Fail non-zero if hooks or core tools (python, git) are missing")
     parser.add_argument("--hooks-mode", choices=["session", "off", "strict"], default=None)
     parser.add_argument("--profile", choices=["lite", "core", "full"], default=None)
     parser.add_argument("--wsl-distro", default=None, help="Optional WSL distro name override")
@@ -104,6 +105,13 @@ def _format_human_report(report: DoctorReport) -> str:
     return "\n".join(lines)
 
 
+def _preflight_passed(report: DoctorReport) -> bool:
+    """Return True when hooks are healthy and core tools (`python`, `git`) are available."""
+    if not report.hooks_health.get("ok"):
+        return False
+    return all(bool(report.tools.get(tool, {}).get("available")) for tool in ("python", "git"))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entrypoint returning 0 when hooks are healthy and 1 otherwise."""
     parser = _build_parser()
@@ -113,6 +121,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
     else:
         print(_format_human_report(report))
+    if getattr(args, "preflight", False):
+        return 0 if _preflight_passed(report) else 1
     return 0 if report.hooks_health.get("ok") else 1
 
 
