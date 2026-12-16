@@ -1,0 +1,91 @@
+"""
+Edge federated node identity, privacy scrubbing, local-folder bus, and delta sync package.
+@intent Expose Slice 1 federated node bus public interfaces
+@concepts federated-bus, node-identity, delta-sync, privacy-scrubber
+"""
+
+from .bus import (
+    CONTEXT_STATUS_CONFLICT,
+    CONTEXT_STATUS_CURRENT,
+    CONTEXT_STATUS_STALE,
+    BusOfflineError,
+    ContextDiffRecord,
+    ContextStatus,
+    LocalBusTransport,
+    compute_lf_sha256,
+    detect_context_status,
+    write_context_diff,
+)
+from .config import (
+    MAX_NODE_ID_LENGTH,
+    NODE_OWNER_FILENAME,
+    OS_ALIAS_MAP,
+    VALID_CHANNELS,
+    NodeConfig,
+    NodeOwnerConflictError,
+    build_node_id,
+    get_node_config_path,
+    init_node_config,
+    load_node_config,
+    lock_brain_owner,
+    parse_node_id,
+    validate_node_id,
+)
+from .delta_sync import (
+    HEADER_HASH_BYTES,
+    MAX_CHUNK_BYTES,
+    MAX_CHUNK_LINES,
+    FileCursor,
+    SyncResult,
+    get_cursor_path,
+    load_cursors,
+    save_cursors,
+    sync_deltas,
+)
+from .privacy import (
+    PRIVACY_TIERS,
+    RAW_COMPACT_ALLOWLIST,
+    anonymize_node_id,
+    scrub_record,
+    scrub_text,
+)
+
+__all__ = [
+    "BusOfflineError",
+    "CONTEXT_STATUS_CONFLICT",
+    "CONTEXT_STATUS_CURRENT",
+    "CONTEXT_STATUS_STALE",
+    "ContextDiffRecord",
+    "ContextStatus",
+    "FileCursor",
+    "HEADER_HASH_BYTES",
+    "LocalBusTransport",
+    "MAX_CHUNK_BYTES",
+    "MAX_CHUNK_LINES",
+    "MAX_NODE_ID_LENGTH",
+    "NODE_OWNER_FILENAME",
+    "NodeConfig",
+    "NodeOwnerConflictError",
+    "OS_ALIAS_MAP",
+    "PRIVACY_TIERS",
+    "RAW_COMPACT_ALLOWLIST",
+    "SyncResult",
+    "VALID_CHANNELS",
+    "anonymize_node_id",
+    "build_node_id",
+    "compute_lf_sha256",
+    "detect_context_status",
+    "get_cursor_path",
+    "get_node_config_path",
+    "init_node_config",
+    "load_cursors",
+    "load_node_config",
+    "lock_brain_owner",
+    "parse_node_id",
+    "save_cursors",
+    "scrub_record",
+    "scrub_text",
+    "sync_deltas",
+    "validate_node_id",
+    "write_context_diff",
+]
