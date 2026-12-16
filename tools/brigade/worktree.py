@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 from tools.brigade.worktree_git import (
     acquire_git_worktree,
@@ -72,6 +72,19 @@ def _fallback_to_git_worktree(
         suffix = f": {g_msg}" if g_msg else ""
         return True, g_wt, f"Treehouse unavailable ({th_msg}); fallback to native git worktree{suffix}"
     return False, "", f"{th_msg}; native git worktree fallback failed: {g_msg}"
+
+
+def validate_shared_repo_branch_guard(
+    branch_name: str,
+    *,
+    is_shared_repo: bool,
+    node_id: str = "",
+    issue_number: Optional[int] = None,
+    issue_labels: Sequence[str] = (),
+    issue_assignee: str = "",
+) -> Tuple[bool, str]:
+    """Enforce `feat/i<num>-` or `feat/<node_id>-` branch prefix and issue claim on shared repos."""
+    raise NotImplementedError("validate_shared_repo_branch_guard is not implemented yet")
 
 
 def acquire_worktree(
