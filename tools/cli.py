@@ -6,12 +6,31 @@ Top-level Edge CLI dispatcher (`edge {node,doctor}`).
 @invariants [INV-BRIGADE-CROSS-OS-ENV]
 """
 
+import sys
 from typing import List, Optional
+
+from tools.doctor import cli as doctor_cli
+from tools.node import cli as node_cli
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Dispatch top-level `edge` CLI subcommands (`node`, `doctor`)."""
-    raise NotImplementedError("tools.cli.main is not implemented yet")
+    args = sys.argv[1:] if argv is None else list(argv)
+    if not args:
+        print("Usage: edge <node|doctor> [args...]", file=sys.stderr)
+        return 2
+
+    cmd, rest = args[0], args[1:]
+    if cmd in ("-h", "--help"):
+        print("Usage: edge <node|doctor> [args...]")
+        return 0
+    if cmd == "node":
+        return node_cli.main(rest)
+    if cmd == "doctor":
+        return doctor_cli.main(rest)
+
+    print(f"Unknown subcommand: {cmd}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

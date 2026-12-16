@@ -7,10 +7,12 @@ name = "edge-plugin"
 version = "0.1.0"
 description = "Cross-OS multi-station engineering orchestrator and deterministic Brigade FSM for Antigravity"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
+edge = "tools.cli:main"
+edge-distill = "tools.distill.cli:main"
 brigade = "tools.brigade.cli:main"
 edge-doctor = "tools.doctor.cli:main"
 edge-drift = "tools.drift.cli:main"
