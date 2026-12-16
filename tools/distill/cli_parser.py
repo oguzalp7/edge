@@ -17,6 +17,7 @@ def register_harvest_candidate_parsers(subparsers: Any) -> None:
     p_harvest.add_argument("--output", help="Output file path")
     p_harvest.add_argument("--max-sessions", type=int, default=50, help="Max sessions to analyze")
     p_harvest.add_argument("--since-hours", type=int, default=None, help="Only inspect transcripts modified within N hours")
+    p_harvest.add_argument("--bus", default=None, help="Harvest from federated Edge-Holding-Bus directory")
 
     p_cand = subparsers.add_parser("candidates", help="Manage candidate pool")
     p_cand.add_argument("action", nargs="?", default="list", choices=["list", "record"], help="Action")

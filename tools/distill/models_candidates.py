@@ -18,16 +18,27 @@ class CandidateRule:
     occurrence_count: int = 1
     status: str = "INCUBATING"
     evidence: List[Dict[str, Any]] = field(default_factory=list)
+    affected_nodes: List[str] = field(default_factory=list)
+    priority: str = "normal"
+    ready_for_promotion: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CandidateRule":
-        return cls(**data)
+        raw = dict(data)
+        raw.setdefault("affected_nodes", [])
+        raw.setdefault("priority", "normal")
+        raw.setdefault("ready_for_promotion", raw.get("status") == "READY_FOR_PROMOTION")
+        return cls(**raw)
 
     def to_toon(self) -> str:
-        return f"- [CANDIDATE:{self.candidate_id}] role={self.target_role} status={self.status} projects={len(self.source_projects)}: {self.rule_text}"
+        return (
+            f"- [CANDIDATE:{self.candidate_id}] role={self.target_role} "
+            f"status={self.status} priority={self.priority} "
+            f"projects={len(self.source_projects)} nodes={len(self.affected_nodes)}: {self.rule_text}"
+        )
 
 
 @dataclass

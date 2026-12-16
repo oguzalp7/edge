@@ -53,7 +53,12 @@ class FactoryInbox:
         if not self.inbox_file.exists():
             return []
         try:
-            return json.loads(self.inbox_file.read_text(encoding="utf-8")).get("signals", [])
+            signals = json.loads(self.inbox_file.read_text(encoding="utf-8")).get("signals", [])
+            for rec in signals:
+                if isinstance(rec, dict):
+                    rec.setdefault("affected_nodes", [])
+                    rec.setdefault("priority", "normal")
+            return signals
         except Exception:
             return []
 
@@ -62,6 +67,11 @@ class FactoryInbox:
         role_or_tool = str(raw.get("role_or_tool", ""))
         summary = _strip_control_and_ansi(str(raw.get("summary", "")))
         fp = compute_signal_fingerprint(kind, role_or_tool, summary)
+        nodes = list(raw.get("affected_nodes") or [])
+        node_id = str(raw.get("node_id") or "").strip()
+        if node_id and node_id not in nodes:
+            nodes.append(node_id)
+        priority = "high" if len(nodes) >= 2 else str(raw.get("priority") or "normal")
         record = {
             "signal_id": raw.get("signal_id") or f"SIG-INBOX-{fp[:8].upper()}",
             "fingerprint": fp,
@@ -71,6 +81,8 @@ class FactoryInbox:
             "summary": summary,
             "created_at": raw.get("created_at") or datetime.now(timezone.utc).isoformat(),
             "resolved": bool(raw.get("resolved", False)),
+            "affected_nodes": nodes,
+            "priority": priority,
         }
         return record, fp
 
@@ -95,20 +107,35 @@ class FactoryInbox:
             drop_project_stack=False,
         ) is not None
 
+    def _merge_existing_signal(self, existing_rec: Dict[str, Any], new_rec: Dict[str, Any]) -> bool:
+        nodes = existing_rec.setdefault("affected_nodes", [])
+        changed = False
+        for node in new_rec.get("affected_nodes", []):
+            if node and node not in nodes:
+                nodes.append(node)
+                changed = True
+        if len(nodes) >= 2 and existing_rec.get("priority") != "high":
+            existing_rec["priority"] = "high"
+            changed = True
+        return changed
+
     def append_signals(self, raw_signals: List[Dict[str, Any]]) -> int:
         existing = self.load_signals()
-        existing_fps = {s.get("fingerprint") for s in existing if s.get("fingerprint")}
+        existing_by_fp = {s.get("fingerprint"): s for s in existing if s.get("fingerprint")}
         is_default_prod = self._is_default_prod_inbox()
-        added = 0
+        added, modified = 0, False
         for raw in raw_signals:
             if self._should_drop_on_ingest(raw, is_default_prod):
                 continue
             record, fp = self._build_signal_record(raw)
-            if fp not in existing_fps:
+            if fp not in existing_by_fp:
                 existing.append(record)
-                existing_fps.add(fp)
+                existing_by_fp[fp] = record
                 added += 1
-        _save_json_atomic(self.inbox_file, {"signals": existing})
+            elif self._merge_existing_signal(existing_by_fp[fp], record):
+                modified = True
+        if added > 0 or modified or not self.inbox_file.exists():
+            _save_json_atomic(self.inbox_file, {"signals": existing})
         return added
 
     def load_pending(self) -> List[Dict[str, Any]]:
