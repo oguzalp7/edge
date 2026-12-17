@@ -6387,12 +6387,15 @@ class TestEvidenceFirstReviewAndShipBridge(unittest.TestCase):
             real_run_command = ship_prep.run_command
 
             def fake_run_command(cmd, cwd=None, **kwargs):
-                if isinstance(cmd, list) and len(cmd) >= 2 and cmd[0] == "git" and cmd[1] == "push":
-                    return (
-                        1,
-                        "",
-                        "fatal: Authentication failed for 'https://x-access-token:tok123@github.com/org/private-repo.git/'",
-                    )
+                if isinstance(cmd, list) and len(cmd) >= 2 and cmd[0] == "git":
+                    if cmd[1] == "fetch":
+                        return (1, "", "fatal: couldn't find remote ref edge-qa-evidence")
+                    if cmd[1] == "push":
+                        return (
+                            1,
+                            "",
+                            "fatal: Authentication failed for 'https://x-access-token:tok123@github.com/org/private-repo.git/'",
+                        )
                 return real_run_command(cmd, cwd=cwd, **kwargs)
 
             with patch.object(ship_prep, "run_command", side_effect=fake_run_command):

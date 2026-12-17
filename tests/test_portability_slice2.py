@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
@@ -20,6 +20,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+_HOST_PATH = type(Path())
 
 
 def _read_text(rel_path: str) -> str:
@@ -74,10 +76,8 @@ def test_paths_is_wsl_path_and_multi_drive_and_arbitrary_distro(
         monkeypatch.setattr(paths_mod, "is_wsl", lambda: True)
     assert paths_mod.is_wsl_path("/home/alice/repo") is True
 
-    from pathlib import PosixPath
-
     monkeypatch.setattr(paths_mod.os, "name", "nt")
-    monkeypatch.setattr(paths_mod, "Path", PosixPath)
+    monkeypatch.setattr(paths_mod, "Path", _HOST_PATH)
     assert paths_mod.is_wsl_path("/home/alice/repo") is True
 
     # 2. normalize_target_path supports any drive letter /mnt/<d>/... under Windows
@@ -120,6 +120,8 @@ def test_runner_and_backends_no_hardcoded_distro_and_native_linux_passthrough(
 
     # Native Linux: /home/alice/repo MUST NOT dispatch through wsl
     monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(paths_mod, "Path", _HOST_PATH)
+    monkeypatch.setattr(runner, "Path", _HOST_PATH)
     monkeypatch.setattr(env_mod, "is_wsl", lambda: False)
     if hasattr(paths_mod, "is_wsl"):
         monkeypatch.setattr(paths_mod, "is_wsl", lambda: False)
@@ -174,12 +176,10 @@ def test_runner_and_backends_omit_dash_d_when_wsl_distro_empty(
         if hasattr(mod, "get_wsl_distro"):
             monkeypatch.setattr(mod, "get_wsl_distro", lambda: "")
 
-    # Keep PosixPath instantiation happy under mocked os.name="nt"
-    from pathlib import PosixPath
-
-    monkeypatch.setattr(paths_mod, "Path", PosixPath)
-    monkeypatch.setattr(runner, "Path", PosixPath)
-    monkeypatch.setattr(backends, "Path", PosixPath)
+    # Keep Path instantiation anchored to the host OS under mocked os.name="nt"
+    monkeypatch.setattr(paths_mod, "Path", _HOST_PATH)
+    monkeypatch.setattr(runner, "Path", _HOST_PATH)
+    monkeypatch.setattr(backends, "Path", _HOST_PATH)
 
     captured: List[List[str]] = []
 
@@ -252,32 +252,33 @@ def test_fsm_run_radar_rescan_no_hardcodes_and_cross_os_dispatch(
 
     # Case A: Native Linux (/home/alice/repo) uses sys.executable directly, NOT WSL python3
     monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(fsm_mod, "Path", _HOST_PATH)
+    monkeypatch.setattr(paths_mod, "Path", _HOST_PATH)
     monkeypatch.setattr(env_mod, "is_wsl", lambda: False)
     if hasattr(paths_mod, "is_wsl"):
         monkeypatch.setattr(paths_mod, "is_wsl", lambda: False)
 
-    instance.target_repo = Path("/home/alice/repo")
+    linux_target = PurePosixPath("/home/alice/repo")
+    instance.target_repo = linux_target
     instance._run_radar_rescan()
     cmd_linux, cwd_linux = captured[-1]
     assert cmd_linux[0] == sys.executable
-    assert Path(cmd_linux[1]).name == "cli.py"
+    assert _HOST_PATH(cmd_linux[1]).name == "cli.py"
     assert cmd_linux[2:] == ["scan", "/home/alice/repo"]
-    assert cwd_linux == Path("/home/alice/repo")
-
-    from pathlib import PosixPath
+    assert cwd_linux == linux_target
 
     # Case B: Native Windows (D:\work\repo) uses sys.executable directly
     monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(fsm_mod, "Path", PosixPath)
-    monkeypatch.setattr(paths_mod, "Path", PosixPath)
-    instance.target_repo = PosixPath("D:/work/repo")
+    monkeypatch.setattr(fsm_mod, "Path", _HOST_PATH)
+    monkeypatch.setattr(paths_mod, "Path", _HOST_PATH)
+    instance.target_repo = _HOST_PATH("D:/work/repo")
     instance._run_radar_rescan()
     cmd_win, _ = captured[-1]
     assert cmd_win[0] == sys.executable
     assert cmd_win[2] == "scan"
 
     # Case C: Windows targeting WSL UNC (\\wsl.localhost\Debian\home\alice\repo) translates via to_wsl_path
-    unc_target = PosixPath(r"\\wsl.localhost\Debian\home\alice\repo")
+    unc_target = _HOST_PATH(r"\\wsl.localhost\Debian\home\alice\repo")
     instance.target_repo = unc_target
     instance._run_radar_rescan()
     cmd_wsl, _ = captured[-1]
