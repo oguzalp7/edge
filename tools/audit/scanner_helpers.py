@@ -24,9 +24,9 @@ def index_test_file(
     lower_stem = filepath.stem.lower()
     clean_stem = clean_test_stem(filepath.stem)
     try:
-        rel_p = str(filepath.relative_to(root))
+        rel_p = filepath.relative_to(root).as_posix()
     except ValueError:
-        rel_p = str(filepath)
+        rel_p = filepath.as_posix()
     parent_dir = filepath.parent.name.lower()
 
     if clean_stem not in generic_stems:
