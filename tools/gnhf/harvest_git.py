@@ -3,6 +3,7 @@ Git, worktree, blocker parsing, and gate execution helpers for GNHF harvest.
 """
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -118,7 +119,7 @@ def _get_commit_info(wt_path: Path, base_branch: str) -> Tuple[int, str, str, st
 def _run_gate(worktree_path: Path, base_branch: str, track: str) -> Tuple[bool, int, str]:
     gate_path = get_edge_gate_path()
     gate_cmd = [
-        "python3",
+        sys.executable,
         gate_path,
         str(worktree_path),
         "--base",
