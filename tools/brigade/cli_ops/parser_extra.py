@@ -38,6 +38,7 @@ def register_refactor_parsers(subparsers: Any) -> None:
     p_heat = subparsers.add_parser("check-heat", help="Check context window token heat from transcript")
     p_heat.add_argument("transcript", help="Path to transcript.jsonl or logs directory")
     p_heat.add_argument("--repo", default=".", help="Path to target repository (default: .)")
+    p_heat.add_argument("--role", default="", help="Optional station role tier (default: worker; 'orchestrator' for 250k/350k)")
 
 
 def register_qa_tier_parsers(subparsers: Any) -> None:

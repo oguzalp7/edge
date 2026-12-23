@@ -2,7 +2,12 @@
 
 from typing import Any, Dict, List, Optional
 
-from tools.distill.models_economy import GuardrailGapSignal, NavigationFrictionSignal, RuleInventoryItem
+from tools.distill.models_economy import (
+    CacheTelemetrySummary,
+    GuardrailGapSignal,
+    NavigationFrictionSignal,
+    RuleInventoryItem,
+)
 from tools.distill.models_signals import (
     RepeatedEscalation,
     StationEscapeSignal,
@@ -52,6 +57,12 @@ def _render_guardrail_gaps_toon(guardrail_gaps: List[GuardrailGapSignal]) -> Opt
 
 def _render_rule_inventory_toon(rule_inventory: List[RuleInventoryItem]) -> Optional[str]:
     return _cap_section_lines("\n## Rule Inventory", [i.to_toon() for i in rule_inventory], limit=5)
+
+
+def _render_cache_telemetry_toon(cache_telemetry: Optional[CacheTelemetrySummary]) -> Optional[str]:
+    if cache_telemetry is None or cache_telemetry.sessions_with_telemetry <= 0:
+        return None
+    return f"\n## Cache Telemetry\n{cache_telemetry.to_toon()}"
 
 
 def _render_factory_inbox_toon(factory_inbox_signals: List[Dict[str, Any]]) -> Optional[str]:

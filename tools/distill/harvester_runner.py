@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from tools.common.cache_telemetry import analyze_sessions_cache_telemetry
 from tools.distill.harvester_artifacts import extract_critiques, extract_flight_recorder, extract_git_churn
 from tools.distill.harvester_discovery import link_parent_sender, link_step_invoke_roles, load_active_stations_map
 from tools.distill.harvester_escapes import (
@@ -22,6 +23,7 @@ from tools.distill.harvester_roles import _CID_RE
 from tools.distill.harvester_signals import _extract_tool_frictions_from_steps
 from tools.distill.harvester_tasks import _extract_background_task_hangs
 from tools.distill.models import (
+    CacheTelemetrySummary,
     DistillWatermarkState,
     FrictionDigest,
     NavigationFrictionSignal,
@@ -115,7 +117,7 @@ def filter_sessions(
 ) -> List[str]:
     analyzed = [
         cid for cid in sorted(matched)
-        if not is_session_skipped(watermark_state, cid, current_session_id, reprocess, mode, target_path)
+        if cid in available and not is_session_skipped(watermark_state, cid, current_session_id, reprocess, mode, target_path)
     ][:max_sessions]
     if current_session_id and current_session_id not in analyzed and current_session_id in available:
         analyzed.append(current_session_id)
@@ -150,6 +152,20 @@ def collect_navigation_signals(
     return nav_signals
 
 
+def compute_sessions_cache_telemetry(
+    analyzed: List[str],
+    sessions_steps: Dict[str, List[Dict[str, Any]]],
+    session_roles: Optional[Dict[str, str]] = None,
+) -> Optional[CacheTelemetrySummary]:
+    """Compute zero-token cache-hit & cold-drop telemetry over in-memory analyzed sessions."""
+    if not analyzed:
+        return None
+    agg = analyze_sessions_cache_telemetry(analyzed, sessions_steps, session_roles=session_roles)
+    if agg.sessions_with_telemetry <= 0:
+        return None
+    return CacheTelemetrySummary.from_aggregate(agg)
+
+
 def build_friction_digest(
     target_path: Path,
     analyzed: List[str],
@@ -161,6 +177,7 @@ def build_friction_digest(
     harness_queued: int,
     inbox_signals: List[Dict[str, Any]],
     mode: str,
+    session_roles: Optional[Dict[str, str]] = None,
 ) -> FrictionDigest:
     return FrictionDigest(
         digest_id=f"DIGEST-{target_path.name}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
@@ -180,4 +197,5 @@ def build_friction_digest(
         navigation_frictions=nav_frictions,
         guardrail_gaps=_extract_guardrail_gaps(target_path),
         rule_inventory=_extract_rule_inventory(target_path, analyzed, sessions_steps, mode=mode),
+        cache_telemetry=compute_sessions_cache_telemetry(analyzed, sessions_steps, session_roles=session_roles),
     )

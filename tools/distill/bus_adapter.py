@@ -216,6 +216,7 @@ def harvest_bus(
     from tools.distill.harvester_runner import (
         collect_navigation_signals,
         collect_signals,
+        compute_sessions_cache_telemetry,
         filter_sessions,
         load_transcripts_graph,
     )
@@ -250,4 +251,5 @@ def harvest_bus(
             repeated_escalations=escalations,
             total_tokens_estimate=_estimate_sessions_tokens(analyzed, sessions_steps),
             navigation_frictions=nav_frictions,
+            cache_telemetry=compute_sessions_cache_telemetry(analyzed, sessions_steps),
         )

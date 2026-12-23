@@ -3,11 +3,15 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.guard.heat_policy import classify_heat_zone
+from tools.brigade.guard.role_detection import normalize_role
 from tools.brigade.models import CycleState, StationRole
 from tools.common import normalize_target_path, toon_encode
+from tools.common.cache_telemetry import SessionCacheTelemetry, analyze_transcript_cache_telemetry
+from tools.common.env import get_active_stations_path, get_brain_dir, resolve_host_path
 
 _STATE_ICONS = {
     CycleState.IDLE: "⚪ IDLE", CycleState.TRIAGE: "🔍 TRIAGE", CycleState.RED_TEST: "🔴 RED_TEST",
@@ -16,6 +20,129 @@ _STATE_ICONS = {
     CycleState.STAGING: "🚢 STAGING", CycleState.COMPLETED: "🏆 COMPLETED",
     CycleState.BLOCKED: "🛑 BLOCKED", CycleState.PAUSED: "⏸️ PAUSED",
 }
+_HEAT_ICONS = {"GREEN": "🟢", "YELLOW": "🟡", "RED": "🔴"}
+
+
+def _is_safe_cid_segment(cid: str) -> bool:
+    clean = cid.strip()
+    if not clean or clean in (".", ".."):
+        return False
+    return not any(bad in clean for bad in (":", "/", "\\", "..", "\x00"))
+
+
+def _read_active_stations_readonly() -> Dict[str, Dict[str, Any]]:
+    """Read edge_active_stations.json strictly read-only; never create it if absent."""
+    stations_path = get_active_stations_path()
+    if not stations_path.is_file():
+        return {}
+    try:
+        parsed = json.loads(stations_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    raw_stations = parsed.get("stations") if isinstance(parsed.get("stations"), dict) else parsed
+    return {k: v for k, v in raw_stations.items() if isinstance(v, dict)}
+
+
+def _record_matches_swarm_or_role(info: Dict[str, Any], handle: str, canonical: str) -> bool:
+    swarm_name = str(info.get("swarmName") or "").strip().lower()
+    if handle and swarm_name == handle:
+        return True
+    raw_role = str(info.get("canonicalRole") or info.get("role") or "")
+    rec_role = normalize_role(raw_role) or raw_role.strip().upper()
+    return bool(canonical and rec_role == canonical)
+
+
+def _collect_promoted_candidates(
+    active_stations: Dict[str, Dict[str, Any]],
+    handle: str,
+    canonical: str,
+) -> List[Tuple[int, str, str, Dict[str, Any]]]:
+    candidates: List[Tuple[int, str, str, Dict[str, Any]]] = []
+    for cid, info in active_stations.items():
+        if cid.startswith("swarm:") or not _record_matches_swarm_or_role(info, handle, canonical):
+            continue
+        inactive = 1 if info.get("status", "IDLE") in ("TERMINATED", "ROTATED", "STALE") else 0
+        ts = str(info.get("lastActiveAt") or info.get("registeredAt") or "")
+        candidates.append((inactive, ts, cid, info))
+    return candidates
+
+
+def _match_promoted_station(
+    active_stations: Dict[str, Dict[str, Any]],
+    handle: str,
+    role_norm: str,
+) -> Optional[Tuple[str, Dict[str, Any]]]:
+    canonical = normalize_role(handle or role_norm) or (role_norm or handle).upper()
+    candidates = _collect_promoted_candidates(active_stations, handle, canonical)
+    if not candidates:
+        return None
+    active_only = [c for c in candidates if c[0] == 0]
+    pool = active_only if active_only else candidates
+    chosen = max(pool, key=lambda item: item[1])
+    return chosen[2], chosen[3]
+
+
+def _resolve_station_transcript_path(
+    raw_cid: str,
+    role_norm: str,
+    active_stations: Dict[str, Dict[str, Any]],
+    brain_dir: Path,
+) -> Tuple[str, Optional[Path]]:
+    cid = raw_cid.strip()
+    rec = active_stations.get(cid)
+    eff_cid = cid
+    if rec is None and cid.startswith("swarm:"):
+        handle = cid.split(":", 1)[1].strip().lower()
+        promoted = _match_promoted_station(active_stations, handle, role_norm)
+        if promoted is not None:
+            eff_cid, rec = promoted
+    if isinstance(rec, dict) and rec.get("transcriptPath"):
+        tp = resolve_host_path(str(rec["transcriptPath"]))
+        if tp and tp.is_file():
+            return eff_cid, tp
+    if not _is_safe_cid_segment(eff_cid):
+        return eff_cid, None
+    fallback = brain_dir / eff_cid / ".system_generated" / "logs" / "transcript.jsonl"
+    return (eff_cid, fallback) if fallback.is_file() else (eff_cid, None)
+
+
+def _collect_station_telemetry(state: Any) -> Dict[str, Tuple[SessionCacheTelemetry, str]]:
+    active_stations = _read_active_stations_readonly()
+    brain_dir = get_brain_dir()
+    collected: Dict[str, Tuple[SessionCacheTelemetry, str]] = {}
+    for key, station in state.stations.items():
+        role_norm = str(getattr(station, "role", "") or key).strip().lower()
+        raw_cid = str(getattr(station, "conversation_id", "") or "").strip()
+        eff_cid, tp = _resolve_station_transcript_path(raw_cid, role_norm, active_stations, brain_dir)
+        if tp is None:
+            continue
+        telem = analyze_transcript_cache_telemetry(tp, session_id=eff_cid, role=role_norm)
+        if telem.turns <= 0:
+            continue
+        zone = classify_heat_zone(telem.latest_tokens, role=role_norm)
+        collected[key] = (telem, zone)
+    return collected
+
+
+def _format_station_telemetry_suffix(telem: SessionCacheTelemetry, heat_zone: str) -> str:
+    icon = _HEAT_ICONS.get(heat_zone, "⚪")
+    pct = telem.cache_hit_rate * 100.0
+    cold_part = ""
+    if telem.cold_drop_count > 0:
+        label = "cold drop" if telem.cold_drop_count == 1 else "cold drops"
+        cold_part = f" ({telem.cold_drop_count} {label}, {telem.cold_drop_tokens:,} tok)"
+    return f" | {icon} {telem.latest_tokens:,} tok | cache {pct:.1f}%{cold_part}"
+
+
+def _build_station_telemetry_payload(
+    telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]],
+) -> Dict[str, Dict[str, Any]]:
+    return {
+        key: {**telem.to_dict(), "heat_zone": zone}
+        for key, (telem, zone) in telemetry_map.items()
+    }
 
 
 def _print_status_ticket(state: Any) -> None:
@@ -33,22 +160,7 @@ def _print_status_ticket(state: Any) -> None:
         print(f"   👑 CAPTAIN DECISION: {ticket.captain_decision}")
 
 
-def cmd_status(args: argparse.Namespace) -> int:
-    """Print current brigade FSM state card."""
-    repo_path = normalize_target_path(args.repo)
-    state = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path).state
-    fmt = getattr(args, "format", "human")
-    if fmt in ("toon", "json"):
-        data = {"brigade_status": state.to_dict()}
-        print(json.dumps(data, indent=2) if fmt == "json" else toon_encode(data))
-        return 0
-    ticket = state.active_ticket
-    print("\n=======================================================\n🎖️  EDGE BRIGADE — STATE MACHINE DASHBOARD\n=======================================================")
-    print(f"Repository:      {state.repo_path}\nBase Branch:     {state.base_branch}")
-    print(f"Active State:    {_STATE_ICONS.get(state.current_state, str(state.current_state))}")
-    print(f"Active Branch:   {state.active_branch or 'None'}")
-    print(f"Active Worktree: {state.active_worktree or (ticket.worktree_path if ticket else 'None (primary checkout)')}")
-    _print_status_ticket(state)
+def _print_status_sections(state: Any, telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]]) -> None:
     print(f"\n🔍 REVIEW FINDINGS ({len(state.review_findings)}):")
     for f in state.review_findings:
         print(f"   {'🔴' if f.severity == 'CRITICAL' else '🟡'} [{f.axis.upper()}] {f.file_path}:{f.line_number or 'N/A'} - {f.rule}: {f.description}")
@@ -56,13 +168,41 @@ def cmd_status(args: argparse.Namespace) -> int:
         print("   None recorded.")
     print(f"\n🏛️ STATIONS REGISTERED ({len(state.stations)}):")
     for r, s in state.stations.items():
-        print(f"   - {r.upper()}: {s.name} (ID: {s.conversation_id[:8]}...) [{s.status}]")
+        base_line = f"   - {r.upper()}: {s.name} (ID: {s.conversation_id[:8]}...) [{s.status}]"
+        suffix = _format_station_telemetry_suffix(*telemetry_map[r]) if r in telemetry_map else ""
+        print(f"{base_line}{suffix}")
+
+
+def _print_status_human(state: Any, telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]]) -> None:
+    ticket = state.active_ticket
+    print("\n=======================================================\n🎖️  EDGE BRIGADE — STATE MACHINE DASHBOARD\n=======================================================")
+    print(f"Repository:      {state.repo_path}\nBase Branch:     {state.base_branch}")
+    print(f"Active State:    {_STATE_ICONS.get(state.current_state, str(state.current_state))}")
+    print(f"Active Branch:   {state.active_branch or 'None'}")
+    print(f"Active Worktree: {state.active_worktree or (ticket.worktree_path if ticket else 'None (primary checkout)')}")
+    _print_status_ticket(state)
+    _print_status_sections(state, telemetry_map)
     print("\n📜 RECENT TRANSITIONS:")
     for log in (state.history[-5:] if state.history else []):
         print(f"   - [{log.from_state} ➔ {log.to_state}]: {log.message}")
     if not state.history:
         print("   No transitions recorded yet.")
     print("=======================================================\n")
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Print current brigade FSM state card with read-only live station telemetry."""
+    repo_path = normalize_target_path(args.repo)
+    state = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path).state
+    telemetry_map = _collect_station_telemetry(state)
+    fmt = getattr(args, "format", "human")
+    if fmt in ("toon", "json"):
+        data: Dict[str, Any] = {"brigade_status": state.to_dict()}
+        if telemetry_map:
+            data["station_telemetry"] = _build_station_telemetry_payload(telemetry_map)
+        print(json.dumps(data, indent=2) if fmt == "json" else toon_encode(data))
+        return 0
+    _print_status_human(state, telemetry_map)
     return 0
 
 

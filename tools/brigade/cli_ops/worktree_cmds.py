@@ -7,6 +7,11 @@ from typing import Any, Dict
 from tools.brigade.cli_ops._facade import resolve_symbol
 from tools.brigade.worktree_git import is_native_worktree_path
 from tools.common import normalize_target_path
+from tools.common.cache_telemetry import (
+    SessionCacheTelemetry,
+    aggregate_cache_telemetry,
+    analyze_transcript_cache_telemetry,
+)
 
 
 def _worktree_lease(fsm: Any, args: argparse.Namespace) -> int:
@@ -84,14 +89,36 @@ def cmd_worktree(args: argparse.Namespace) -> int:
     return 0
 
 
+def _measure_heat_cache_telemetry(norm_path: Path, role: str) -> SessionCacheTelemetry:
+    if norm_path.is_file():
+        return analyze_transcript_cache_telemetry(norm_path, role=role)
+    if norm_path.is_dir():
+        items = [analyze_transcript_cache_telemetry(p, session_id=p.stem, role=role) for p in sorted(norm_path.glob("*.jsonl"))]
+        agg = aggregate_cache_telemetry(items)
+        return SessionCacheTelemetry(
+            role=role,
+            turns=agg.total_turns,
+            total_input_tokens=agg.total_input_tokens,
+            total_cache_read_tokens=agg.total_cache_read_tokens,
+            cache_hit_rate=agg.cache_hit_rate,
+            cold_drop_count=agg.cold_drop_count,
+            cold_drop_tokens=agg.cold_drop_tokens,
+        )
+    return SessionCacheTelemetry(role=role)
+
+
 def cmd_check_heat(args: argparse.Namespace) -> int:
-    """Measure context window token heat for a transcript path."""
+    """Measure context window token heat and cache telemetry for a transcript path."""
     transcript_path = Path(args.transcript)
+    role = str(getattr(args, "role", "") or "").strip()
     fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(normalize_target_path(getattr(args, "repo", ".")))
-    zone, tokens, recommendation = fsm.check_heat(transcript_path)
+    zone, tokens, recommendation = fsm.check_heat(transcript_path, role=role)
+    telemetry = _measure_heat_cache_telemetry(normalize_target_path(transcript_path), role)
     zone_icons = {"GREEN": "🟢 GREEN ZONE (Optimal)", "YELLOW": "🟡 YELLOW ZONE (Drain & Freeze)", "RED": "🔴 RED ZONE (Emergency Checkpoint)"}
     z_str = zone.value if hasattr(zone, "value") else str(zone)
     print("\n=======================================================\n🌡️  CONTEXT HEAT MONITOR\n=======================================================")
     print(f"Transcript Path:  {transcript_path}\nEstimated Tokens: {tokens:,}\nHeat Status:      {zone_icons.get(z_str, z_str)}")
+    if telemetry.turns > 0:
+        print(f"Cache Hit Rate:   {telemetry.cache_hit_rate * 100.0:.1f}% | Cold Drops: {telemetry.cold_drop_count} ({telemetry.cold_drop_tokens:,} tok)")
     print(f"\nPolicy Recommendation:\n   {recommendation}\n=======================================================\n")
     return 0

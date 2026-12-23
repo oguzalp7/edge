@@ -1,7 +1,7 @@
 # Domain: orchestration
 
 - **Owner / DRI:** @edge-orchestration
-- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`, `p2p-swarm-relay`, `artifact-approval-gate`
+- **Concepts:** `zero-handoff-guard`, `elephant-station-reuse`, `goldfish-ephemeral-review`, `strategic-context-fork`, `session-gated-hooks`, `fail-open-dispatch`, `native-station-critic`, `live-tier-ssot-sync`, `swarm-anti-graveyard`, `p2p-swarm-relay`, `artifact-approval-gate`, `role-tiered-heat-ssot`, `tail-seek-heat-sentinel`, `bloated-elephant-guard`
 
 ## Living Invariants
 - **[INV-ORCH-HOOK-LATENCY]** Orchestrator guards execute deterministically without model calls and block direct orchestrator source or test edits.
@@ -12,6 +12,7 @@
 - **[INV-ORCH-PARENT-SPEC-SSOT]** Parent specification issues serve as the single source of truth for vertical slice intake and review, while legacy file-based backlog trackers remain soft-deprecated.
 - **[INV-ORCH-CLI-OWNERSHIP]** Role-scoped Brigade CLI ownership restricts each station role to its authorized lifecycle subcommands so non-owning roles cannot mutate state machines or invoke premature delivery commands.
 - **[INV-ORCH-NO-SWARM-DAEMONS]** Persistent `narrator` and `monitor` daemon workers are strictly banned on the Swarm board so multi-agent collaboration remains bounded, relay-driven, and deterministic.
+- **[INV-ORCH-LIVE-HEAT-SENTINEL]** Worker pre-invocation hooks bind real conversation identities and transcript paths over synthetic swarm placeholders without hijacking forked ancestors, refresh live heat via bounded tail-seek (`<5ms`), and emit each `YELLOW`/`RED` system notice once per transition via per-session hook state; board and direct messaging guards advise in `YELLOW` and deny while marking `EXHAUSTED` in `RED` for Elephant stations, whereas `ORCHESTRATOR` remains strictly non-blocking.
 
 ## Adopted Patterns
 - **[PAT-ORCH-ZERO-HANDOFF]** The orchestrator delegates all code inspection and editing to canonical stations while keeping Phase 0 glossary alignment and intake in the green zone.

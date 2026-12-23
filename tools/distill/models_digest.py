@@ -1,11 +1,17 @@
 """FrictionDigest container and TOON/dict serialization."""
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from tools.distill.models_economy import GuardrailGapSignal, NavigationFrictionSignal, RuleInventoryItem
+from tools.distill.models_economy import (
+    CacheTelemetrySummary,
+    GuardrailGapSignal,
+    NavigationFrictionSignal,
+    RuleInventoryItem,
+)
 from tools.distill.models_signals import RepeatedEscalation, StationEscapeSignal, ToolFrictionSignal
 from tools.distill.models_toon import (
+    _render_cache_telemetry_toon,
     _render_churn_and_critiques_toon,
     _render_escalations_toon,
     _render_escapes_toon,
@@ -38,6 +44,7 @@ class FrictionDigest:
     navigation_frictions: List[NavigationFrictionSignal] = field(default_factory=list)
     guardrail_gaps: List[GuardrailGapSignal] = field(default_factory=list)
     rule_inventory: List[RuleInventoryItem] = field(default_factory=list)
+    cache_telemetry: Optional[CacheTelemetrySummary] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -48,6 +55,7 @@ class FrictionDigest:
             "navigation_frictions": [n.to_dict() for n in self.navigation_frictions],
             "guardrail_gaps": [g.to_dict() for g in self.guardrail_gaps],
             "rule_inventory": [ri.to_dict() for ri in self.rule_inventory],
+            "cache_telemetry": self.cache_telemetry.to_dict() if self.cache_telemetry is not None else None,
         }
 
     @classmethod
@@ -59,6 +67,12 @@ class FrictionDigest:
         raw["navigation_frictions"] = [NavigationFrictionSignal.from_dict(n) for n in raw.get("navigation_frictions", [])]
         raw["guardrail_gaps"] = [GuardrailGapSignal.from_dict(g) for g in raw.get("guardrail_gaps", [])]
         raw["rule_inventory"] = [RuleInventoryItem.from_dict(ri) for ri in raw.get("rule_inventory", [])]
+        raw_ct = raw.get("cache_telemetry")
+        raw["cache_telemetry"] = (
+            raw_ct
+            if isinstance(raw_ct, CacheTelemetrySummary)
+            else (CacheTelemetrySummary.from_dict(raw_ct) if isinstance(raw_ct, dict) else None)
+        )
         raw.setdefault("harness_signals_queued", 0)
         raw.setdefault("factory_inbox_signals", [])
         return cls(**raw)
@@ -70,6 +84,7 @@ class FrictionDigest:
         base = f"{header}\n{sec_esc}" if sec_esc else header
         candidates = [
             _render_factory_inbox_toon(self.factory_inbox_signals),
+            _render_cache_telemetry_toon(self.cache_telemetry),
             _render_navigation_frictions_toon(self.navigation_frictions, self.total_tokens_estimate),
             _render_guardrail_gaps_toon(self.guardrail_gaps),
             _render_rule_inventory_toon(self.rule_inventory),

@@ -82,3 +82,60 @@ class RuleInventoryItem:
     def to_toon(self) -> str:
         lim = str(self.budget_limit) if self.budget_limit is not None else "none"
         return f"- [RULE:{self.status}] {self.file_path} lines={self.line_count}/{lim} citations={self.citation_count}"
+
+
+@dataclass
+class CacheTelemetrySummary:
+    """Zero-token prompt-cache hit-rate and same-model cold-drop summary for a FrictionDigest."""
+
+    sessions_with_telemetry: int = 0
+    total_turns: int = 0
+    total_input_tokens: int = 0
+    total_cache_read_tokens: int = 0
+    cache_hit_rate: float = 0.0
+    cold_drop_count: int = 0
+    cold_drop_tokens: int = 0
+    worst_sessions: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            **asdict(self),
+            "worst_sessions": [dict(item) for item in self.worst_sessions],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "CacheTelemetrySummary":
+        if not isinstance(data, dict):
+            return cls()
+        raw_worst = data.get("worst_sessions")
+        worst = [dict(item) for item in raw_worst if isinstance(item, dict)] if isinstance(raw_worst, list) else []
+        return cls(
+            sessions_with_telemetry=int(data.get("sessions_with_telemetry", 0) or 0),
+            total_turns=int(data.get("total_turns", 0) or 0),
+            total_input_tokens=int(data.get("total_input_tokens", 0) or 0),
+            total_cache_read_tokens=int(data.get("total_cache_read_tokens", 0) or 0),
+            cache_hit_rate=float(data.get("cache_hit_rate", 0.0) or 0.0),
+            cold_drop_count=int(data.get("cold_drop_count", 0) or 0),
+            cold_drop_tokens=int(data.get("cold_drop_tokens", 0) or 0),
+            worst_sessions=worst,
+        )
+
+    @classmethod
+    def from_aggregate(cls, agg: Any) -> "CacheTelemetrySummary":
+        return cls.from_dict(agg.to_dict() if hasattr(agg, "to_dict") else agg)
+
+    def to_toon(self) -> str:
+        pct = self.cache_hit_rate * 100.0
+        lines = [
+            f"- [CACHE] sessions={self.sessions_with_telemetry} turns={self.total_turns} "
+            f"hit={pct:.1f}% cache={self.total_cache_read_tokens:,} inp={self.total_input_tokens:,} "
+            f"cold_drops={self.cold_drop_count} ({self.cold_drop_tokens:,} tok)"
+        ]
+        for item in self.worst_sessions[:3]:
+            sid = str(item.get("session_id") or "")[:8] or "unknown"
+            role = str(item.get("role") or "unknown")
+            wpct = float(item.get("cache_hit_rate", 0.0) or 0.0) * 100.0
+            cd = int(item.get("cold_drop_count", 0) or 0)
+            ctok = int(item.get("cold_drop_tokens", 0) or 0)
+            lines.append(f"- [CACHE:WORST] session={sid} role={role} hit={wpct:.1f}% cold_drops={cd} ({ctok:,} tok)")
+        return "\n".join(lines)

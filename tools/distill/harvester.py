@@ -159,4 +159,7 @@ class TranscriptGraphHarvester:
             frictions, escapes, harness_queued = self._split_project_signals(frictions, escapes, target_path)
         elif mode == "factory":
             inbox_signals = FactoryInbox().load_pending()
-        return build_friction_digest(target_path, analyzed, sessions_steps, frictions, escapes, escalations, nav_frictions, harness_queued, inbox_signals, mode)
+        return build_friction_digest(
+            target_path, analyzed, sessions_steps, frictions, escapes, escalations,
+            nav_frictions, harness_queued, inbox_signals, mode, session_roles=self._session_roles,
+        )
