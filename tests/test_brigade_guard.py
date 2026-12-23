@@ -543,7 +543,8 @@ class TestBrigadeGuard(unittest.TestCase):
         with patch.object(guard, "detect_session_role", return_value=("QA_ENGINEER", "test")):
             res = guard.handle_pre_invocation({})
             self.assertTrue(len(res.get("injectSteps", [])) > 0)
-            msg = res["injectSteps"][0]["ephemeralMessage"]
+            self.assertNotIn("ephemeralMessage", res["injectSteps"][0])
+            msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("browser", msg)
             self.assertIn(".edge/qa/proofs/", msg)
             self.assertNotIn("chrome-dev-tools-axi", msg)
@@ -561,7 +562,7 @@ class TestBrigadeGuard(unittest.TestCase):
         ):
             res = guard.handle_pre_invocation({})
             self.assertTrue(len(res["injectSteps"]) > 0)
-            msg = res["injectSteps"][0]["ephemeralMessage"]
+            msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("Sovereign Commander", msg)
             self.assertIn("Canonical Brigade Stations", msg)
             self.assertIn("swarm", msg.lower())
@@ -573,14 +574,14 @@ class TestBrigadeGuard(unittest.TestCase):
         with patch.object(guard, "detect_session_role", return_value=("EXAMINER", "test")):
             res = guard.handle_pre_invocation({})
             self.assertTrue(len(res["injectSteps"]) > 0)
-            msg = res["injectSteps"][0]["ephemeralMessage"]
+            msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("persistent EXAMINER station worker", msg)
 
         # QA Engineer station worker
         with patch.object(guard, "detect_session_role", return_value=("QA_ENGINEER", "test")):
             res = guard.handle_pre_invocation({})
             self.assertTrue(len(res["injectSteps"]) > 0)
-            msg = res["injectSteps"][0]["ephemeralMessage"]
+            msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("Sommelier & E2E QA Engineer", msg)
 
     def test_post_tool_subagent_registration(self):
@@ -788,7 +789,7 @@ class TestTranscriptStationScanner(unittest.TestCase):
         self.assertEqual(guard.normalize_role(role), "SURGEON")
 
     def test_calculate_token_heat_exact(self):
-        # 1. GREEN Zone (< 45k tokens)
+        # 1. GREEN Zone (< 150k tokens)
         sub_green_cid = "subagent-green-111"
         green_log_dir = self.brain_root / sub_green_cid / ".system_generated" / "logs"
         green_log_dir.mkdir(parents=True, exist_ok=True)
@@ -806,7 +807,7 @@ class TestTranscriptStationScanner(unittest.TestCase):
         self.assertEqual(heat_green.tokens, 30000)
         self.assertEqual(heat_green.heat_zone, "GREEN")
 
-        # 2. YELLOW Zone (45k - 75k tokens)
+        # 2. YELLOW Zone (150k - 249,999 tokens)
         sub_yellow_cid = "subagent-yellow-222"
         yellow_log_dir = self.brain_root / sub_yellow_cid / ".system_generated" / "logs"
         yellow_log_dir.mkdir(parents=True, exist_ok=True)
@@ -816,15 +817,15 @@ class TestTranscriptStationScanner(unittest.TestCase):
                 "step_index": 80,
                 "source": "MODEL",
                 "content": "Working...",
-                "input_tokens": 40000,
-                "cache_read_tokens": 15000
+                "input_tokens": 140000,
+                "cache_read_tokens": 40000
             }) + "\n")
 
         heat_yellow = self.scanner.calculate_subagent_heat(sub_yellow_cid)
-        self.assertEqual(heat_yellow.tokens, 55000)
+        self.assertEqual(heat_yellow.tokens, 180000)
         self.assertEqual(heat_yellow.heat_zone, "YELLOW")
 
-        # 3. RED Zone (> 75k tokens)
+        # 3. RED Zone (>= 250k tokens)
         sub_red_cid = "subagent-red-333"
         red_log_dir = self.brain_root / sub_red_cid / ".system_generated" / "logs"
         red_log_dir.mkdir(parents=True, exist_ok=True)
@@ -834,12 +835,12 @@ class TestTranscriptStationScanner(unittest.TestCase):
                 "step_index": 120,
                 "source": "MODEL",
                 "content": "Saturated...",
-                "input_tokens": 60000,
-                "cache_read_tokens": 25000
+                "input_tokens": 200000,
+                "cache_read_tokens": 60000
             }) + "\n")
 
         heat_red = self.scanner.calculate_subagent_heat(sub_red_cid)
-        self.assertEqual(heat_red.tokens, 85000)
+        self.assertEqual(heat_red.tokens, 260000)
         self.assertEqual(heat_red.heat_zone, "RED")
 
 
@@ -953,7 +954,7 @@ class TestStationSelectorRotation(unittest.TestCase):
                     "parentConversationId": "orch-parent",
                     "status": "IDLE",
                     "tokenHeat": {
-                        "tokens": 55000,
+                        "tokens": 180000,
                         "heatZone": "YELLOW"
                     }
                 }
@@ -976,11 +977,11 @@ class TestStationSelectorRotation(unittest.TestCase):
     def test_constants_ssot_heat_thresholds(self):
         self.assertTrue(hasattr(guard, "GREEN_HEAT_THRESHOLD"), "GREEN_HEAT_THRESHOLD must be defined in orchestrator_guard")
         self.assertTrue(hasattr(guard, "YELLOW_HEAT_THRESHOLD"), "YELLOW_HEAT_THRESHOLD must be defined in orchestrator_guard")
-        self.assertEqual(guard.GREEN_HEAT_THRESHOLD, 45_000)
-        self.assertEqual(guard.YELLOW_HEAT_THRESHOLD, 75_000)
+        self.assertEqual(guard.GREEN_HEAT_THRESHOLD, 150_000)
+        self.assertEqual(guard.YELLOW_HEAT_THRESHOLD, 250_000)
 
     def test_45k_green_heat_threshold_rotation(self):
-        # 1. Worker with 44,999 tokens in transcript is GREEN and must be reused (deny spawn)
+        # 1. Worker with 149,999 tokens in transcript is GREEN and must be reused (deny spawn)
         cid = "cid-coder-sub45"
         log_dir = self.brain_root / cid / ".system_generated" / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -988,8 +989,8 @@ class TestStationSelectorRotation(unittest.TestCase):
             f.write(json.dumps({
                 "step_index": 1,
                 "source": "MODEL",
-                "input_tokens": 40_000,
-                "cache_read_tokens": 4_999
+                "input_tokens": 140_000,
+                "cache_read_tokens": 9_999
             }) + "\n")
 
         store_data = {
@@ -1015,13 +1016,13 @@ class TestStationSelectorRotation(unittest.TestCase):
         self.assertEqual(res["decision"], "deny")
         self.assertIn(cid, res["reason"])
 
-        # 2. Worker with 45,001 tokens in transcript is saturated (YELLOW) and must allow rotation (spawn allowed, marked EXHAUSTED)
+        # 2. Worker with 150,001 tokens in transcript is saturated (YELLOW) and must allow rotation (spawn allowed, marked EXHAUSTED)
         with open(log_dir / "transcript.jsonl", "w", encoding="utf-8") as f:
             f.write(json.dumps({
                 "step_index": 2,
                 "source": "MODEL",
-                "input_tokens": 40_000,
-                "cache_read_tokens": 5_001
+                "input_tokens": 140_000,
+                "cache_read_tokens": 10_001
             }) + "\n")
 
         res_rot = guard.StationSelector.evaluate_spawn_request(
@@ -1273,7 +1274,8 @@ class TestAfkSessionArmor(unittest.TestCase):
         res = guard.handle_pre_invocation(payload)
         injected = res.get("injectSteps", [])
         for step in injected:
-            msg = step.get("ephemeralMessage", "")
+            sys_msg = step.get("systemMessage")
+            msg = sys_msg.get("systemMessage", "") if isinstance(sys_msg, dict) else step.get("ephemeralMessage", "")
             self.assertNotIn("ORCHESTRATOR", msg)
             self.assertNotIn("Sovereign Commander", msg)
             self.assertNotIn("Canonical Brigade Stations", msg)
@@ -2298,7 +2300,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
                 encoding="utf-8",
             )
             res_pro = guard.handle_pre_invocation({"conversationId": "orch-pro", "cwd": str(repo_dir)})
-            msg_pro = res_pro["injectSteps"][0]["ephemeralMessage"]
+            msg_pro = res_pro["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("PRO", msg_pro.upper())
             self.assertIn("swarm", msg_pro.lower())
             self.assertIn("post_message", msg_pro)
@@ -2313,7 +2315,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
                 encoding="utf-8",
             )
             res_ultra = guard.handle_pre_invocation({"conversationId": "orch-ultra", "cwd": str(repo_dir)})
-            msg_ultra = res_ultra["injectSteps"][0]["ephemeralMessage"]
+            msg_ultra = res_ultra["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("ULTRA", msg_ultra.upper())
             self.assertIn("swarm", msg_ultra.lower())
             self.assertIn("post_message", msg_ultra)
@@ -2329,7 +2331,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
                 side_effect=AssertionError("pre_invocation must NOT spawn git subprocesses"),
             ):
                 res_missing = guard.handle_pre_invocation({"conversationId": "orch-missing", "cwd": str(repo_dir)})
-            msg_missing = res_missing["injectSteps"][0]["ephemeralMessage"]
+            msg_missing = res_missing["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("swarm", msg_missing.lower())
             self.assertIn("post_message", msg_missing)
 

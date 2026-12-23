@@ -876,11 +876,11 @@ class TestBrigadeFSM(unittest.TestCase):
         self.assertEqual(zone, ContextHeatZone.GREEN)
         self.assertIn("GREEN ZONE", rec)
 
-        zone_y, rec_y = self.fsm.get_heat_zone(60_000)
+        zone_y, rec_y = self.fsm.get_heat_zone(180_000)
         self.assertEqual(zone_y, ContextHeatZone.YELLOW)
         self.assertIn("YELLOW ZONE", rec_y)
 
-        zone_r, rec_r = self.fsm.get_heat_zone(90_000)
+        zone_r, rec_r = self.fsm.get_heat_zone(280_000)
         self.assertEqual(zone_r, ContextHeatZone.RED)
         self.assertIn("RED ZONE", rec_r)
 
@@ -888,8 +888,8 @@ class TestBrigadeFSM(unittest.TestCase):
         from tools.brigade import fsm as fsm_module
         self.assertTrue(hasattr(fsm_module, "GREEN_HEAT_THRESHOLD"), "GREEN_HEAT_THRESHOLD SSOT must exist in fsm.py")
         self.assertTrue(hasattr(fsm_module, "YELLOW_HEAT_THRESHOLD"), "YELLOW_HEAT_THRESHOLD SSOT must exist in fsm.py")
-        self.assertEqual(fsm_module.GREEN_HEAT_THRESHOLD, 45_000)
-        self.assertEqual(fsm_module.YELLOW_HEAT_THRESHOLD, 75_000)
+        self.assertEqual(fsm_module.GREEN_HEAT_THRESHOLD, 150_000)
+        self.assertEqual(fsm_module.YELLOW_HEAT_THRESHOLD, 250_000)
 
     def test_fsm_gate_appends_skip_verify(self):
         from unittest.mock import MagicMock, patch
