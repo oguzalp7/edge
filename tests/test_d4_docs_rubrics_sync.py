@@ -6,7 +6,7 @@
   active-tier SSOT (`station_models.json` or Neon SSOT) within the `<= 60`-line budget.
 - D4.4: `skills/edge-orchestrator/SKILL.md` removes legacy `--model flash`, `varsayılan: flash`,
   `invoke_subagent`, and `send_message`, aligning on `post_message` board reuse and
-  Neon/Hydrogen SSOT (`station_models.json`).
+  Neon/Helium SSOT (`station_models.json`).
 """
 
 import re
@@ -126,6 +126,6 @@ def test_d4_orchestrator_skill_unified_swarm_post_message_and_ssot_alignment() -
 
     assert "post_message" in text, "skills/edge-orchestrator/SKILL.md must document post_message board reuse"
     assert "station_models.json" in text, "skills/edge-orchestrator/SKILL.md must reference station_models.json SSOT"
-    assert "neon" in low and "hydrogen" in low, (
-        "skills/edge-orchestrator/SKILL.md must document Neon/Hydrogen SSOT models"
+    assert "neon" in low and "helium" in low, (
+        "skills/edge-orchestrator/SKILL.md must document Neon/Helium SSOT models"
     )

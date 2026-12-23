@@ -7798,7 +7798,7 @@ class TestEvidenceFirstReviewAndShipBridge(unittest.TestCase):
         self.assertIsNotNone(directive_fn, "tools.brigade.stations must define build_swarm_dispatch_directive")
 
         self.assertEqual(resolve_fn("seam_architect", tier="ultra"), "gemini-4-neon-xhigh")
-        self.assertEqual(resolve_fn("coder", tier="pro"), "gemini-4-hydrogen-medium")
+        self.assertEqual(resolve_fn("coder", tier="pro"), "gemini-helium-medium")
         self.assertEqual(resolve_fn("spec_critic", tier="pro"), "gemini-4-neon-high")
 
         import inspect

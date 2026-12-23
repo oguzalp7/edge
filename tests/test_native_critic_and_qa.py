@@ -83,12 +83,12 @@ def test_resolve_subagent_model_mapping_and_pro_ssot_preserved() -> None:
     assert resolve_fn("gemini-4-carbon-medium") == "flash"
     assert resolve_fn("unknown-model-x") == "flash"
 
-    # Slice 1 (#9): Pro SSOT uses Neon/Hydrogen matrix (zero retired gemini-3.8-flash)
+    # Pro SSOT uses Neon/Helium matrix (zero retired gemini-3.8-flash)
     assert tier_models.PRO_STATION_MODELS["spec_critic"] == "gemini-4-neon-high"
-    assert tier_models.PRO_STATION_MODELS["coder"] == "gemini-4-hydrogen-medium"
+    assert tier_models.PRO_STATION_MODELS["coder"] == "gemini-helium-medium"
     ssot_json = json.loads((REPO_ROOT / "tools" / "brigade" / "station_models.json").read_text(encoding="utf-8"))
     assert ssot_json["tiers"]["pro"]["stations"]["spec_critic"]["model"] == "gemini-4-neon-high"
-    assert ssot_json["tiers"]["pro"]["stations"]["coder"]["model"] == "gemini-4-hydrogen-medium"
+    assert ssot_json["tiers"]["pro"]["stations"]["coder"]["model"] == "gemini-helium-medium"
 
 
 def test_station_selector_normalizes_missing_or_non_enum_subagent_model(
@@ -186,9 +186,9 @@ def test_build_subagent_and_spec_critic_dispatch_directives(
         encoding="utf-8",
     )
     sw_active_ultra = build_swarm("coder", "Implement slice")
-    assert sw_active_ultra["model"] == "gemini-4-hydrogen-high"
+    assert sw_active_ultra["model"] == "gemini-helium-high"
     sw_explicit_pro = build_swarm("coder", "Implement slice", tier="pro")
-    assert sw_explicit_pro["model"] == "gemini-4-hydrogen-medium"
+    assert sw_explicit_pro["model"] == "gemini-helium-medium"
 
     # 3. Ultra tier -> native_swarm directive (swarm add spec_critic with claude-opus-5-5-high)
     mode_u, dir_u, prompt_u = build_critic(repo, spec_file, "Full critique prompt", tier="ultra", issue_number=77)

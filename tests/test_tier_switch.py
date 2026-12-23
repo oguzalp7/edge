@@ -119,8 +119,9 @@ def test_station_model_matrices_and_constants():
     assert set(ULTRA_STATION_MODELS.keys()) == canonical_roles
     assert set(STATION_DESCRIPTIONS.keys()) == canonical_roles
 
-    # EFFORT_CAPABLE_FAMILIES: Neon included, retired 3.8-flash and standalone 4-argon excluded
+    # EFFORT_CAPABLE_FAMILIES: Neon & Helium included (legacy Hydrogen retained for compat), retired 3.8-flash & standalone 4-argon excluded
     assert "gemini-4-neon" in EFFORT_CAPABLE_FAMILIES
+    assert "gemini-helium" in EFFORT_CAPABLE_FAMILIES
     assert "gemini-4-hydrogen" in EFFORT_CAPABLE_FAMILIES
     assert "gemini-4-carbon" in EFFORT_CAPABLE_FAMILIES
     assert "claude-opus-5-5" in EFFORT_CAPABLE_FAMILIES
@@ -128,29 +129,29 @@ def test_station_model_matrices_and_constants():
     assert "gemini-3.8-flash" not in EFFORT_CAPABLE_FAMILIES
     assert "gemini-4-argon" not in EFFORT_CAPABLE_FAMILIES
 
-    # Pro models verification (Neon for thinking + critic, Hydrogen for execution)
+    # Pro models verification (Neon for thinking + critic, Helium for execution)
     expected_pro = {
         "spec_writer": "gemini-4-neon-medium",
         "seam_architect": "gemini-4-neon-high",
         "examiner": "gemini-4-neon-medium",
         "spec_critic": "gemini-4-neon-high",
-        "coder": "gemini-4-hydrogen-medium",
-        "surgeon": "gemini-4-hydrogen-medium",
-        "researcher": "gemini-4-hydrogen-medium",
-        "qa_engineer": "gemini-4-hydrogen-medium",
+        "coder": "gemini-helium-medium",
+        "surgeon": "gemini-helium-medium",
+        "researcher": "gemini-helium-medium",
+        "qa_engineer": "gemini-helium-medium",
     }
     assert PRO_STATION_MODELS == expected_pro
 
-    # Ultra models verification (Neon for thinking, Opus for critic, Hydrogen for execution)
+    # Ultra models verification (Neon for thinking, Opus for critic, Helium for execution)
     expected_ultra = {
         "spec_writer": "gemini-4-neon-high",
         "seam_architect": "gemini-4-neon-xhigh",
         "examiner": "gemini-4-neon-high",
         "spec_critic": "claude-opus-5-5-high",
-        "coder": "gemini-4-hydrogen-high",
-        "surgeon": "gemini-4-hydrogen-high",
-        "researcher": "gemini-4-hydrogen-high",
-        "qa_engineer": "gemini-4-hydrogen-medium",
+        "coder": "gemini-helium-high",
+        "surgeon": "gemini-helium-high",
+        "researcher": "gemini-helium-high",
+        "qa_engineer": "gemini-helium-medium",
     }
     assert ULTRA_STATION_MODELS == expected_ultra
 
@@ -324,7 +325,7 @@ def test_get_tier_status_reads_persisted_file(tmp_path):
     assert loaded.station_models["spec_critic"] == "claude-opus-5-5-high"
     assert loaded.station_models["seam_architect"] == "gemini-4-neon-xhigh"
     assert loaded.station_models["spec_writer"] == "gemini-4-neon-high"
-    assert loaded.station_models["coder"] == "gemini-4-hydrogen-high"
+    assert loaded.station_models["coder"] == "gemini-helium-high"
 
 
 # =========================================================================
@@ -561,7 +562,7 @@ def test_format_tier_card_renders_all_eight_stations():
 
     assert "`claude-opus-5-5-high`" in card
     assert "`gemini-4-neon-xhigh`" in card
-    assert "`gemini-4-hydrogen-high`" in card
+    assert "`gemini-helium-high`" in card
 
     # Pro card test
     pro_state = TierState(
@@ -575,7 +576,7 @@ def test_format_tier_card_renders_all_eight_stations():
     assert "### ⚡ Edge Execution Tier: PRO" in pro_card
     assert "swarm (Shared message board)" in pro_card
     assert "`gemini-4-neon-high`" in pro_card
-    assert "`gemini-4-hydrogen-medium`" in pro_card
+    assert "`gemini-helium-medium`" in pro_card
     assert "gemini-3.8-flash" not in pro_card
 
 
@@ -685,7 +686,8 @@ def test_skills_edge_pro_and_ultra_definitions():
     assert "switch pro" in pro_content
     assert "swarm" in pro_content.lower()
     assert "gemini-4-neon" in pro_content
-    assert "gemini-4-hydrogen" in pro_content
+    assert "gemini-helium" in pro_content
+    assert "gemini-4-hydrogen" not in pro_content
     assert "gemini-3.8-flash" not in pro_content
     assert "Agent Transport:** `invoke_subagent`" not in pro_content
 
@@ -695,8 +697,9 @@ def test_skills_edge_pro_and_ultra_definitions():
     assert "switch ultra" in ultra_content
     assert "swarm" in ultra_content.lower()
     assert "gemini-4-neon" in ultra_content
-    assert "gemini-4-hydrogen" in ultra_content
-    assert "gemini-4-hydrogen-xhigh" not in ultra_content
+    assert "gemini-helium" in ultra_content
+    assert "gemini-4-hydrogen" not in ultra_content
+    assert "gemini-4-helium" not in ultra_content
     assert "station_models.json" in ultra_content
     assert "--checkout" in ultra_content
     assert "set-model" in ultra_content
@@ -733,20 +736,20 @@ def test_station_models_ssot_load_and_apply_effort(tmp_path):
         "seam_architect": ("gemini-4-neon-xhigh", "xhigh", None),
         "examiner": ("gemini-4-neon-high", "high", "spec_writer"),
         "spec_critic": ("claude-opus-5-5-high", "high", None),
-        "coder": ("gemini-4-hydrogen-high", "high", None),
-        "surgeon": ("gemini-4-hydrogen-high", "high", None),
-        "researcher": ("gemini-4-hydrogen-high", "high", None),
-        "qa_engineer": ("gemini-4-hydrogen-medium", "medium", None),
+        "coder": ("gemini-helium-high", "high", None),
+        "surgeon": ("gemini-helium-high", "high", None),
+        "researcher": ("gemini-helium-high", "high", None),
+        "qa_engineer": ("gemini-helium-medium", "medium", None),
     }
     expected_pro_spec = {
         "spec_writer": ("gemini-4-neon-medium", "medium", None),
         "seam_architect": ("gemini-4-neon-high", "high", None),
         "examiner": ("gemini-4-neon-medium", "medium", "spec_writer"),
         "spec_critic": ("gemini-4-neon-high", "high", None),
-        "coder": ("gemini-4-hydrogen-medium", "medium", None),
-        "surgeon": ("gemini-4-hydrogen-medium", "medium", None),
-        "researcher": ("gemini-4-hydrogen-medium", "medium", None),
-        "qa_engineer": ("gemini-4-hydrogen-medium", "medium", None),
+        "coder": ("gemini-helium-medium", "medium", None),
+        "surgeon": ("gemini-helium-medium", "medium", None),
+        "researcher": ("gemini-helium-medium", "medium", None),
+        "qa_engineer": ("gemini-helium-medium", "medium", None),
     }
 
     for role, (exp_model, exp_effort, exp_fork) in expected_ultra_spec.items():
@@ -772,8 +775,8 @@ def test_station_models_ssot_load_and_apply_effort(tmp_path):
     assert ultra_cfg["examiner"]["model"] == "gemini-4-neon-high"
     assert ultra_cfg["examiner"]["fork"] == "spec_writer"
     assert ultra_cfg["spec_critic"]["model"] == "claude-opus-5-5-high"
-    assert ultra_cfg["coder"]["model"] == "gemini-4-hydrogen-high"
-    assert ultra_cfg["qa_engineer"]["model"] == "gemini-4-hydrogen-medium"
+    assert ultra_cfg["coder"]["model"] == "gemini-helium-high"
+    assert ultra_cfg["qa_engineer"]["model"] == "gemini-helium-medium"
 
     pro_cfg = load_fn("pro", ssot_path=ssot_file)
     assert pro_cfg["spec_writer"]["model"] == "gemini-4-neon-medium"
@@ -781,8 +784,8 @@ def test_station_models_ssot_load_and_apply_effort(tmp_path):
     assert pro_cfg["examiner"]["model"] == "gemini-4-neon-medium"
     assert pro_cfg["examiner"]["fork"] == "spec_writer"
     assert pro_cfg["spec_critic"]["model"] == "gemini-4-neon-high"
-    assert pro_cfg["coder"]["model"] == "gemini-4-hydrogen-medium"
-    assert pro_cfg["qa_engineer"]["model"] == "gemini-4-hydrogen-medium"
+    assert pro_cfg["coder"]["model"] == "gemini-helium-medium"
+    assert pro_cfg["qa_engineer"]["model"] == "gemini-helium-medium"
 
     # Hardcoded fallback when SSOT file does not exist
     missing_ssot = tmp_path / "nonexistent_station_models.json"
@@ -877,7 +880,7 @@ def test_legacy_edge_tier_json_ignores_stale_frozen_station_models(tmp_path):
     assert loaded_pro.station_models["spec_critic"] == "gemini-4-neon-high"
     assert loaded_pro.station_models["spec_writer"] == "gemini-4-neon-medium"
     assert loaded_pro.station_models["seam_architect"] == "gemini-4-neon-high"
-    assert loaded_pro.station_models["coder"] == "gemini-4-hydrogen-medium"
+    assert loaded_pro.station_models["coder"] == "gemini-helium-medium"
     assert getattr(loaded_pro, "overrides", None) == {}
 
     # 2. Legacy Ultra file with stale Hydrogen thinking-station models
@@ -943,7 +946,7 @@ def test_set_station_model_defaults_to_per_tier_overrides_leaving_ssot_untouched
     # Active pro tier must NOT leak ultra override
     pro_status = get_tier_status(repo, state_path=state_file)
     assert pro_status.tier == "pro"
-    assert pro_status.station_models["coder"] == "gemini-4-hydrogen-medium"
+    assert pro_status.station_models["coder"] == "gemini-helium-medium"
 
     # 2. Configure a pro override -> merges dynamically with live Pro SSOT
     ok_p, _ = set_fn("coder", "gemini-4-neon", effort="medium", tier="pro", state_path=state_file)
@@ -1084,14 +1087,14 @@ def test_resolve_swarm_default_model_uses_neon_hydrogen_matrix(tmp_path, monkeyp
     assert resolve_swarm_default_model("seam_architect") == "gemini-4-neon-xhigh"
     assert resolve_swarm_default_model("examiner") == "gemini-4-neon-high"
     assert resolve_swarm_default_model("spec_critic") == "claude-opus-5-5-high"
-    assert resolve_swarm_default_model("coder") == "gemini-4-hydrogen-high"
-    assert resolve_swarm_default_model("coder-1") == "gemini-4-hydrogen-high"
-    assert resolve_swarm_default_model("surgeon") == "gemini-4-hydrogen-high"
-    assert resolve_swarm_default_model("researcher") == "gemini-4-hydrogen-high"
-    assert resolve_swarm_default_model("qa_engineer") == "gemini-4-hydrogen-medium"
+    assert resolve_swarm_default_model("coder") == "gemini-helium-high"
+    assert resolve_swarm_default_model("coder-1") == "gemini-helium-high"
+    assert resolve_swarm_default_model("surgeon") == "gemini-helium-high"
+    assert resolve_swarm_default_model("researcher") == "gemini-helium-high"
+    assert resolve_swarm_default_model("qa_engineer") == "gemini-helium-medium"
 
     unknown_fallback = resolve_swarm_default_model("unregistered_helper")
-    assert unknown_fallback == "gemini-4-hydrogen-high"
+    assert unknown_fallback == "gemini-helium-high"
     assert "gemini-3.8-flash" not in unknown_fallback
     assert "gemini-4-argon" not in unknown_fallback
 
@@ -1116,7 +1119,7 @@ def test_active_tier_swarm_ssot_preload_overrides_and_zero_subprocess_default(tm
     assert pro_cfg["seam_architect"]["model"] == "gemini-4-neon-high"
     assert pro_cfg["examiner"]["model"] == "gemini-4-neon-medium"
     assert pro_cfg["examiner"]["fork"] == "spec_writer"
-    assert pro_cfg["coder"]["model"] == "gemini-4-hydrogen-medium"
+    assert pro_cfg["coder"]["model"] == "gemini-helium-medium"
     assert pro_cfg["spec_critic"]["model"] == "gemini-4-neon-high"
 
     preload_pro_ex = swarm_ssot.resolve_swarm_ssot_preload("examiner", {"action": "add", "name": "examiner", "brief": "Audit"})
@@ -1124,8 +1127,8 @@ def test_active_tier_swarm_ssot_preload_overrides_and_zero_subprocess_default(tm
     assert preload_pro_ex["model"] == "gemini-4-neon-medium"
     assert preload_pro_ex["fork"] == "spec_writer"
 
-    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-4-hydrogen-medium"
-    assert swarm_ssot.resolve_swarm_default_model("unregistered_helper") == "gemini-4-hydrogen-medium"
+    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-helium-medium"
+    assert swarm_ssot.resolve_swarm_default_model("unregistered_helper") == "gemini-helium-medium"
 
     # Backward-compat load_ultra_ssot_config() still loads Ultra SSOT even while active tier is Pro
     ultra_alias_cfg = swarm_ssot.load_ultra_ssot_config()
@@ -1161,8 +1164,8 @@ def test_active_tier_swarm_ssot_preload_overrides_and_zero_subprocess_default(tm
     monkeypatch.setattr(tier, "get_current_git_branch", _forbid_subprocess)
 
     default_cfg = load_active()
-    assert default_cfg["coder"]["model"] == "gemini-4-hydrogen-medium"
-    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-4-hydrogen-medium"
+    assert default_cfg["coder"]["model"] == "gemini-helium-medium"
+    assert swarm_ssot.resolve_swarm_default_model("coder") == "gemini-helium-medium"
     preload_default = swarm_ssot.resolve_swarm_ssot_preload("spec_writer", {"action": "add", "name": "spec_writer", "brief": "Spec"})
     assert preload_default is not None
     assert preload_default["model"] == "gemini-4-neon-medium"

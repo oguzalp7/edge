@@ -2241,7 +2241,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
                 },
             })
             self.assertEqual(res_coder.get("decision"), "allow")
-            self.assertEqual(res_coder.get("overwrite", {}).get("model"), "gemini-4-hydrogen-xhigh")
+            self.assertEqual(res_coder.get("overwrite", {}).get("model"), "gemini-helium-xhigh")
 
         # 3. AFK mode blocks swarm(action="add")
         with patch.dict(os.environ, {"EDGE_AFK": "1", "EDGE_AFK_MODE": "strict"}):
@@ -2306,10 +2306,12 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
             self.assertIn("post_message", msg_pro)
             self.assertIn("read_board", msg_pro)
             self.assertIn("station_models.json", msg_pro)
+            self.assertIn("gemini-helium-medium", msg_pro)
+            self.assertNotIn("gemini-4-hydrogen", msg_pro)
             self.assertNotIn("invoke_subagent", msg_pro)
             self.assertNotIn("manage_subagents", msg_pro)
 
-            # 2. Ultra tier -> Unified Swarm protocol with Neon/Hydrogen (no stale gemini-4-hydrogen-xhigh)
+            # 2. Ultra tier -> Unified Swarm protocol with Neon/Helium (zero legacy gemini-4-hydrogen)
             tier_file.write_text(
                 json.dumps({"tier": "ultra", "branch": "main", "overrides": {}, "updated_at": "2026-12-01T00:00:00+00:00"}),
                 encoding="utf-8",
@@ -2321,7 +2323,8 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
             self.assertIn("post_message", msg_ultra)
             self.assertIn("read_board", msg_ultra)
             self.assertIn("station_models.json", msg_ultra)
-            self.assertNotIn("gemini-4-hydrogen-xhigh", msg_ultra)
+            self.assertIn("gemini-helium-high", msg_ultra)
+            self.assertNotIn("gemini-4-hydrogen", msg_ultra)
 
             # 3. Missing edge_tier.json -> zero git subprocesses on pre_invocation hot path
             tier_file.unlink()
@@ -2370,7 +2373,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
             "canonicalRole": canonical_role,
             "parentConversationId": parent_cid,
             "status": status,
-            "model": "gemini-4-hydrogen-medium",
+            "model": "gemini-helium-medium",
             "registeredAt": registered_at if registered_at != "" else now_iso,
             "lastActiveAt": last_active_at if last_active_at != "" else now_iso,
             "tokenHeat": {"tokens": tokens, "heatZone": heat_zone, "heat_zone": heat_zone},

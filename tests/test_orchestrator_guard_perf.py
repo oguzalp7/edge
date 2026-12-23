@@ -137,7 +137,7 @@ def test_swarm_anti_graveyard_and_ssot_preload_under_50ms(
     assert deny_res.get("decision") == "deny"
     assert "@coder" in deny_res.get("reason", "")
     assert allow_res.get("decision") == "allow"
-    assert allow_res.get("overwrite", {}).get("model") == "gemini-4-hydrogen-medium"
+    assert allow_res.get("overwrite", {}).get("model") == "gemini-helium-medium"
     assert deny_ms < 50.0, f"Swarm Anti-Graveyard deny path took {deny_ms:.2f}ms (>= 50ms)"
     assert allow_ms < 50.0, f"Swarm SSOT preload allow path took {allow_ms:.2f}ms (>= 50ms)"
 
