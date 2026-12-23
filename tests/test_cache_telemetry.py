@@ -660,21 +660,24 @@ def test_ac2_3_render_cache_telemetry_toon_omit_empty_and_budget_fairness() -> N
     # Budget fairness: to_toon(max_tokens=2000) stays <= 8000 chars without starving Repeated Escalations
     heavy_escalations = [
         RepeatedEscalation(
-            session_ids=[f"sess-{i}"],
-            user_quotes=[f"User escalation quote #{i}: fix broken production invariant immediately"],
-            pattern_summary=f"Escalation pattern #{i}",
-            frequency=3,
+            escalation_id=f"esc-{i}",
+            category="REPEATED_CORRECTION",
+            pattern_key=f"escalation-pattern-{i}",
+            occurrence_count=3,
+            occurrences=[{"text": f"User escalation quote #{i}: fix broken production invariant immediately"}],
         )
         for i in range(6)
     ]
     heavy_frictions = [
         ToolFrictionSignal(
+            signal_id=f"tf-{i}",
             tool_name=f"run_command_{i}",
             command_or_args=f"pytest tests/test_mod_{i}.py --verbose",
-            exit_code=1,
             error_output=("Error detail line " * 40),
-            session_id=f"sess-{i}",
+            conversation_id=f"sess-{i}",
             step_index=i,
+            timestamp="2026-12-23T00:00:00Z",
+            exit_code=1,
         )
         for i in range(15)
     ]
