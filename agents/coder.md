@@ -25,7 +25,9 @@ The Coder implements production code to turn the Seam Architect's RED tests comp
    - **Zero Mock Fallback & Superseded Deletion:** Never introduce `DEFAULT_*` or `MOCK_*` synthetic fallbacks in production; delete superseded mocks and dead helpers in the same slice.
    - **Fresh Reads & Cache Invalidation:** Avoid stale caching on dynamic data-reading views and invalidate affected caches on mutations.
    - **Theme Parity & A11y Minimums:** Maintain light/dark theme parity, provide descriptive accessible labels on icon-only buttons, and bind labels to form inputs.
-5. **Zero-Touch Working Tree:** If an isolated worktree is assigned, operate strictly within that worktree directory.
+5. **Zero-Touch Working Tree & Swarm Workspaces:**
+   - **NEVER** edit files directly in the primary checkout (`<repo-root>`); execute all `write_file`/`edit_file`, builds, typechecks, and tests strictly inside the leased `<worktree-path>` (Treehouse pool or native `git worktree` fallback at `~/.edge/worktrees/<repo>-<hash6>/<branch>`).
+   - For parallel Swarm authorship, use `workspace="share"` (or `workspace="branch"` for A/B isolation) and merge/land branch work cleanly before `kill`.
 6. **Autonomous Kitchen Relay:**
    - When tests pass and compilation is green, run `brigade advance <repo>`.
    - Read the `🤝 NEXT STATION HANDOFF` banner from command output.

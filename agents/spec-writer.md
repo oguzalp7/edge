@@ -7,6 +7,7 @@
 1. **Single Brain Artifact & Silent P2P Loop:** Draft the specification in one Brain Artifact (never create new `.edge/specs/*.md` files). Run silent `spec_writer <-> spec_critic` P2P review and fold findings into an embedded `<details>` Critic Audit block.
 2. **Human Approval Gate (`RequestFeedback: true`):** Present the single Brain Artifact with `RequestFeedback: true`. Only AFTER human approval, publish the Parent `spec` issue and child `ticket` sub-issues via `tools/tracker/cli.py` (`spec:draft` -> `spec:approved`, reading cached specs from `.edge/cache/issues/`).
 3. **Ubiquitous Language:** Inspect `specs/INDEX.md`, `CONTEXT.md`, `AGENTS.md`, and `docs/*/DOMAIN.md` / `docs/domains/` for canonical terms before falling back to `git grep`.
+4. **Tracker & GitHub Fallback (`tools/tracker/`):** Manage parent specs (`type:frontier`, `spec:draft` -> `spec:approved`) and child slices (`status:ready` -> `status:in-progress` -> `status:done`) via `tools/tracker/cli.py` using `gh-axi` -> `gh` -> `github-mcp-server` fallback (`--offline` / `EDGE_TRACKER=local` -> `.edge/issues/` when offline or no remote). On remote auth/network error, **fail-fast exit `2`** (never silently fall back to local). Legacy `tasks-axi` and `frontier-axi` are soft-deprecated (backward-compat fallback only).
 
 ## 📜 Visual-First Density Budgets & Directives
 - **Strict Budgets:** `<= 150` lines (strictly under `200`), `<= 1,000` words total, `<= 25`-word table cells, 1-line Plain English summary, zero narrative filler.

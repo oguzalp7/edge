@@ -17,7 +17,9 @@ The Surgeon executes bounded structural transformations on legacy or bloated cod
 3. **UI, Freshness & A11y Invariants:** Preserve in-flight submit locks, failure optimistic state `rollback`, dynamic freshness on DB-reading views, light/dark theme parity, and accessible labels on icon-only buttons / form inputs.
 4. **MigrationGate Invariant:** NEVER mutate database schema files or migration directories on refactor tracks.
 5. **Hermetic Compilation:** Ensure project typecheck and compilation pass cleanly with exit code 0.
-6. **Zero-Touch Working Tree:** If an isolated worktree is assigned, operate strictly within that worktree directory.
+6. **Zero-Touch Working Tree & Swarm Workspaces:**
+   - **NEVER** edit files directly in the primary checkout (`<repo-root>`); execute all `write_file`/`edit_file`, builds, typechecks, and tests strictly inside the leased `<worktree-path>` (Treehouse pool or native `git worktree` fallback at `~/.edge/worktrees/<repo>-<hash6>/<branch>`).
+   - For parallel Swarm surgery, use `workspace="share"` (or `workspace="branch"` for A/B isolation) and merge/land branch work cleanly before `kill`.
 7. **Autonomous Kitchen Relay:**
    - When tests pass and compilation is green, run `brigade advance <repo>`.
    - Read the `🤝 NEXT STATION HANDOFF` banner from command output.
