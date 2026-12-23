@@ -11,7 +11,7 @@ from tools.brigade.guard.station_candidates import (
     is_auxiliary_tool_agent,
     is_browser_invocation,
 )
-from tools.brigade.guard.station_models import GREEN_HEAT_THRESHOLD
+from tools.brigade.guard.heat_policy import classify_heat_zone, resolve_heat_thresholds
 from tools.brigade.guard.station_store import StationStore, effective_stations_file
 from tools.brigade.guard.transcript_scanner import TranscriptStationScanner
 
@@ -56,7 +56,11 @@ class StationSelector:
         candidates = collect_session_candidates(stations, canonical, parent_cid, scanner) or collect_repo_candidates(repo_path, canonical, scanner)
         if not candidates:
             return {"decision": "allow"}
-        green = [c for c in candidates if c[2] < GREEN_HEAT_THRESHOLD and c[3] == "GREEN"]
+        thresholds = resolve_heat_thresholds(canonical)
+        green = [
+            c for c in candidates
+            if classify_heat_zone(c[2], role=canonical, thresholds=thresholds) == "GREEN" and c[3] == "GREEN"
+        ]
         if green:
             gcid, _, gtok, _ = min(green, key=lambda c: c[2])
             return _format_reuse_deny(canonical, gcid, gtok)

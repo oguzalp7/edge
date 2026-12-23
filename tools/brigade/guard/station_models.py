@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict
 
-GREEN_HEAT_THRESHOLD: int = 45_000
-YELLOW_HEAT_THRESHOLD: int = 75_000
+from tools.brigade.guard.heat_policy import GREEN_HEAT_THRESHOLD, YELLOW_HEAT_THRESHOLD
+
 _ENVELOPE_META_KEYS = ("version", "initializedAt", "sessions", "stations")
 
 
@@ -34,6 +34,7 @@ class StationRecord:
     last_active_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     token_heat: TokenHeatRecord = field(default_factory=lambda: TokenHeatRecord(tokens=0, heat_zone="GREEN"))
     swarm_name: str = ""
+    transcript_path: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {
@@ -44,6 +45,8 @@ class StationRecord:
         }
         if self.swarm_name:
             data["swarmName"] = self.swarm_name
+        if self.transcript_path:
+            data["transcriptPath"] = self.transcript_path
         return data
 
 

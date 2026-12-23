@@ -35,9 +35,9 @@ class CycleState(str, Enum):
 
 
 class ContextHeatZone(str, Enum):
-    GREEN = "GREEN"                           # < 45k tokens: Normal execution
-    YELLOW = "YELLOW"                         # 45k - 75k tokens: Drain active ticket, freeze triage
-    RED = "RED"                               # >= 75k tokens: Emergency checkpoint, stop immediately
+    GREEN = "GREEN"                           # < 150k tokens (Workers) / < 250k (Orchestrator): Normal execution
+    YELLOW = "YELLOW"                         # 150k - 249,999 tokens (Workers) / 250k - 349,999 (Orchestrator): Drain active ticket, allow rotation
+    RED = "RED"                               # >= 250k tokens (Workers) / >= 350k (Orchestrator): Emergency checkpoint / rotate immediately
 
 
 @dataclass

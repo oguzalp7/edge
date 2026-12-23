@@ -3,18 +3,11 @@
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, YELLOW_HEAT_THRESHOLD
+from tools.brigade.guard.heat_policy import classify_heat_zone
+from tools.brigade.guard.transcript_scanner import read_transcript_live_heat
 from tools.brigade.models import ContextHeatZone, CycleState, Ticket
 from tools.brigade.proof_verifier import SubstepList
 from tools.common import normalize_target_path
-
-
-def _count_file_chars(path: Path) -> int:
-    try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return sum(len(line) for line in f)
-    except Exception:
-        return path.stat().st_size
 
 
 class FsmHeatMixin:
@@ -49,20 +42,21 @@ class FsmHeatMixin:
         if not norm_path.exists():
             return 0
         if norm_path.is_file():
-            return _count_file_chars(norm_path) // 4
+            return read_transcript_live_heat(norm_path)[0]
         if norm_path.is_dir():
-            return sum(_count_file_chars(p) for p in norm_path.glob("*.jsonl")) // 4
+            return sum(read_transcript_live_heat(p)[0] for p in norm_path.glob("*.jsonl"))
         return 0
 
     @staticmethod
-    def get_heat_zone(token_count: int) -> Tuple[ContextHeatZone, str]:
-        if token_count < GREEN_HEAT_THRESHOLD:
+    def get_heat_zone(token_count: int, role: str = "") -> Tuple[ContextHeatZone, str]:
+        zone_name = classify_heat_zone(token_count, role=role)
+        if zone_name == "GREEN":
             return ContextHeatZone.GREEN, f"GREEN ZONE ({token_count:,} tokens): Context is optimal. Proceed with normal operations."
-        if token_count <= YELLOW_HEAT_THRESHOLD:
+        if zone_name == "YELLOW":
             return ContextHeatZone.YELLOW, f"YELLOW ZONE ({token_count:,} tokens): Cognitive drain limit approaching. DRAIN ACTIVE TICKET ONLY. Do NOT start new tickets. Trigger 'brigade pause' upon ticket completion."
         return ContextHeatZone.RED, f"RED ZONE ({token_count:,} tokens): Cognitive saturation limit reached! EMERGENCY CHECKPOINT REQUIRED. Run 'brigade pause' immediately to preserve in-flight work."
 
-    def check_heat(self, transcript_path: Path) -> Tuple[ContextHeatZone, int, str]:
+    def check_heat(self, transcript_path: Path, role: str = "") -> Tuple[ContextHeatZone, int, str]:
         tokens = self.calculate_token_estimate(transcript_path)
-        zone, recommendation = self.get_heat_zone(tokens)
+        zone, recommendation = self.get_heat_zone(tokens, role=role)
         return zone, tokens, recommendation

@@ -6,7 +6,7 @@ Cross-OS runtime environment, configuration, and split-brain path resolution.
 @invariants [INV-BRIGADE-CROSS-OS-ENV], [INV-BRIGADE-ATOMIC-STATE]
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import glob
 import json
 import os
@@ -36,9 +36,10 @@ class MachineConfig:
     persona_tone: str = "technical"
     updated_at: str = ""
     auto_tunnel: bool = True
+    heat_thresholds: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "schema_version": self.schema_version,
             "os_mode": self.os_mode,
             "hooks_mode": self.hooks_mode,
@@ -48,6 +49,9 @@ class MachineConfig:
             "updated_at": self.updated_at,
             "auto_tunnel": self.auto_tunnel,
         }
+        if self.heat_thresholds:
+            payload["heat_thresholds"] = dict(self.heat_thresholds)
+        return payload
 
     @classmethod
     def from_dict(cls, data: Any) -> "MachineConfig":
@@ -63,7 +67,19 @@ class MachineConfig:
             persona_tone=str(data.get("persona_tone") or defaults.persona_tone),
             updated_at=str(data.get("updated_at") if data.get("updated_at") is not None else defaults.updated_at),
             auto_tunnel=_coerce_bool(data.get("auto_tunnel"), defaults.auto_tunnel),
+            heat_thresholds=_coerce_heat_thresholds(data.get("heat_thresholds")),
         )
+
+
+def _coerce_heat_thresholds(raw: Any) -> Dict[str, int]:
+    """Extract valid positive integer heat threshold overrides without raising."""
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: Dict[str, int] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            cleaned[key] = value
+    return cleaned
 
 
 def _coerce_bool(value: Any, default: bool = True) -> bool:

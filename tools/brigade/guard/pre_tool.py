@@ -9,7 +9,7 @@ from tools.brigade.guard.cli_guard import _handle_brigade_cli_guard
 from tools.brigade.guard.no_mistakes import is_no_mistakes_invocation
 from tools.brigade.guard.role_detection import detect_session_role, get_target_file, normalize_role
 from tools.brigade.guard.station_selector import _handle_invoke_subagent_guard
-from tools.brigade.guard.swarm_guard import _handle_swarm_guard
+from tools.brigade.guard.swarm_guard import _handle_message_heat_guard, _handle_swarm_guard
 from tools.brigade.guard.wsl_guard import _handle_run_command_wsl_guard
 
 _SPEC_WRITER_ALLOWED_DIRS = ("specs/", "/specs/", ".edge/", "/.edge/", ".lavish/", "/.lavish/")
@@ -65,7 +65,12 @@ def _facade_attr(facade: Any, name: str, default: Any) -> Any:
 
 
 def _dispatch_tool_specific_guard(
-    facade: Any, tool_name: str, args: Dict[str, Any], role: str, parent_cid: str
+    facade: Any,
+    tool_name: str,
+    args: Dict[str, Any],
+    role: str,
+    parent_cid: str,
+    payload: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     wsl_res = _facade_attr(facade, "_handle_run_command_wsl_guard", _handle_run_command_wsl_guard)(tool_name, args)
     if wsl_res is not None:
@@ -77,6 +82,10 @@ def _dispatch_tool_specific_guard(
         return _facade_attr(facade, "_handle_invoke_subagent_guard", _handle_invoke_subagent_guard)(args, parent_cid)
     if tool_name == "swarm":
         return _facade_attr(facade, "_handle_swarm_guard", _handle_swarm_guard)(args, parent_cid) or {"decision": "allow"}
+    if tool_name in ("post_message", "send_message"):
+        return _facade_attr(facade, "_handle_message_heat_guard", _handle_message_heat_guard)(
+            tool_name, args, role, parent_cid, payload or {}
+        )
     return None
 
 
@@ -101,7 +110,7 @@ def handle_pre_tool(payload: dict) -> dict:
     tool_name, args = tool_call.get("name", ""), tool_call.get("args", {})
     role, _ = _facade_attr(facade, "detect_session_role", detect_session_role)(payload)
     parent_cid = payload.get("conversationId", "")
-    specific = _dispatch_tool_specific_guard(facade, tool_name, args, role, parent_cid)
+    specific = _dispatch_tool_specific_guard(facade, tool_name, args, role, parent_cid, payload=payload)
     if specific is not None:
         return specific
     return _dispatch_file_guard(role, tool_name, args) or {"decision": "allow"}

@@ -39,6 +39,13 @@ __all__ = [
 ]
 
 _LAZY_SUBMODULE_ATTRS = {
+    "HeatThresholds": "tools.brigade.guard.heat_policy",
+    "DEFAULT_WORKER_YELLOW_THRESHOLD": "tools.brigade.guard.heat_policy",
+    "DEFAULT_WORKER_RED_THRESHOLD": "tools.brigade.guard.heat_policy",
+    "DEFAULT_ORCHESTRATOR_YELLOW_THRESHOLD": "tools.brigade.guard.heat_policy",
+    "DEFAULT_ORCHESTRATOR_RED_THRESHOLD": "tools.brigade.guard.heat_policy",
+    "resolve_heat_thresholds": "tools.brigade.guard.heat_policy",
+    "classify_heat_zone": "tools.brigade.guard.heat_policy",
     "TokenHeat": "tools.brigade.guard.station_models",
     "StationStoreEnvelope": "tools.brigade.guard.station_models",
     "ACTIVE_STATIONS_FILE": "tools.brigade.guard.station_store",
@@ -48,7 +55,9 @@ _LAZY_SUBMODULE_ATTRS = {
     "register_station": "tools.brigade.guard.station_store",
     "find_active_station": "tools.brigade.guard.station_store",
     "TranscriptStationScanner": "tools.brigade.guard.transcript_scanner",
+    "read_transcript_live_heat": "tools.brigade.guard.transcript_scanner",
     "sync_repo_brigade_station": "tools.brigade.guard.transcript_scanner",
+    "evaluate_self_heat_sentinel": "tools.brigade.guard.pre_invocation",
     "_handle_invoke_subagent_guard": "tools.brigade.guard.station_selector",
     "CANONICAL_ROLES": "tools.brigade.guard.role_detection",
     "PERSISTENT_ELEPHANT_ROLES": "tools.brigade.guard.role_detection",
@@ -73,6 +82,7 @@ _LAZY_SUBMODULE_ATTRS = {
     "_handle_swarm_guard": "tools.brigade.guard.swarm_guard",
     "_resolve_swarm_ssot_preload": "tools.brigade.guard.swarm_guard",
     "_handle_swarm_post_tool": "tools.brigade.guard.swarm_guard",
+    "_handle_message_heat_guard": "tools.brigade.guard.swarm_guard",
     "_handle_brigade_cli_guard": "tools.brigade.guard.cli_guard",
 }
 

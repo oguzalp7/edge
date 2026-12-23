@@ -1,15 +1,21 @@
 """Unified Swarm daemon ban, Anti-Graveyard reuse guard, and post-tool station sync (stdlib-only)."""
 
 from datetime import datetime, timezone
-import os
 from pathlib import Path
 import re
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+from tools.brigade.guard.heat_policy import classify_heat_zone, resolve_heat_thresholds
+from tools.brigade.guard.message_guard import (
+    SWARM_STALE_TTL_SECONDS,
+    _handle_message_heat_guard,
+    _is_record_stale,
+    _resolve_stale_ttl_seconds,
+    _resolve_swarm_handle,
+)
 from tools.brigade.guard.role_detection import EPHEMERAL_GOLDFISH_ROLES, attach_station_token, normalize_role
-from tools.brigade.guard.station_candidates import _live_heat, is_active_station_for_role
-from tools.brigade.guard.station_models import GREEN_HEAT_THRESHOLD
+from tools.brigade.guard.station_candidates import _live_heat
 from tools.brigade.guard.station_store import (
     StationStore,
     effective_stations_file,
@@ -24,22 +30,13 @@ from tools.brigade.guard.swarm_ssot import (
 )
 from tools.brigade.guard.transcript_scanner import TranscriptStationScanner, sync_repo_brigade_station
 
-SWARM_STALE_TTL_SECONDS: int = 3600
-
-
-def _resolve_stale_ttl_seconds() -> int:
-    raw = os.environ.get("EDGE_SWARM_STALE_TTL_SECONDS", "").strip()
-    if not raw:
-        return SWARM_STALE_TTL_SECONDS
-    try:
-        parsed = int(raw)
-        return parsed if parsed > 0 else SWARM_STALE_TTL_SECONDS
-    except ValueError:
-        return SWARM_STALE_TTL_SECONDS
+_SHARD_SUFFIX_RE = re.compile(r"-\d+$")
+_DEAD_STATUSES = frozenset({"ROTATED", "TERMINATED", "STALE"})
+_NON_ACTIVE_STATUSES = frozenset({"EXHAUSTED", "ROTATED", "TERMINATED", "STALE"})
 
 
 def _is_sharded_swarm_add(raw_name: str, args: Dict[str, Any]) -> bool:
-    if re.search(r"-\d+$", raw_name):
+    if _SHARD_SUFFIX_RE.search(raw_name):
         return True
     tasks = args.get("tasks")
     if isinstance(tasks, list) and len(tasks) > 0:
@@ -50,30 +47,6 @@ def _is_sharded_swarm_add(raw_name: str, args: Dict[str, Any]) -> bool:
     if isinstance(n_val, str) and n_val.strip().isdigit():
         return int(n_val.strip()) > 1
     return False
-
-
-def _is_record_stale(info: Dict[str, Any], now: datetime, ttl_seconds: int) -> bool:
-    raw_ts = str(info.get("lastActiveAt") or info.get("registeredAt") or "").strip()
-    if not raw_ts:
-        return True
-    try:
-        ts = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    return (now - ts).total_seconds() > ttl_seconds
-
-
-def _resolve_swarm_handle(cid: str, info: Dict[str, Any], canonical: str) -> str:
-    swarm_name = str(info.get("swarmName") or "").strip()
-    if swarm_name:
-        return swarm_name
-    if cid.startswith("swarm:"):
-        suffix = cid.split(":", 1)[1].strip()
-        if suffix:
-            return suffix
-    return canonical.lower()
 
 
 def _matching_active_swarm_records(
@@ -89,17 +62,29 @@ def _matching_active_swarm_records(
             continue
         if parent_cid and str(info.get("parentConversationId") or "") != parent_cid:
             continue
-        if info.get("status", "IDLE") in ("EXHAUSTED", "ROTATED", "TERMINATED", "STALE"):
+        if info.get("status", "IDLE") in _NON_ACTIVE_STATUSES:
             continue
         matches.append((cid, info))
     return matches
 
 
-def _extract_candidate_heat(scanner: TranscriptStationScanner, cid: str, info: Dict[str, Any]) -> Tuple[int, str]:
+def _extract_candidate_heat(
+    scanner: TranscriptStationScanner,
+    cid: str,
+    info: Dict[str, Any],
+    canonical: str = "",
+) -> Tuple[int, str]:
     heat = info.get("tokenHeat") if isinstance(info.get("tokenHeat"), dict) else {}
     stored_tok = int(heat.get("tokens") or 0)
     stored_zone = str(heat.get("heatZone") or heat.get("heat_zone") or "GREEN")
-    return _live_heat(scanner, cid, stored_tok, stored_zone)
+    return _live_heat(
+        scanner,
+        cid,
+        stored_tok,
+        stored_zone,
+        transcript_path=info.get("transcriptPath"),
+        role=canonical,
+    )
 
 
 def _check_elephant_candidates(
@@ -110,14 +95,15 @@ def _check_elephant_candidates(
 ) -> Optional[Dict[str, Any]]:
     now = datetime.now(timezone.utc)
     ttl_seconds = _resolve_stale_ttl_seconds()
+    thresholds = resolve_heat_thresholds(canonical)
     scanner = TranscriptStationScanner(st_file.parent / "brain")
     green_candidates: List[Tuple[int, str, Dict[str, Any]]] = []
     for cid, info in matches:
         if _is_record_stale(info, now, ttl_seconds):
             store.mark_stale(cid)
             continue
-        tok, zone = _extract_candidate_heat(scanner, cid, info)
-        if tok >= GREEN_HEAT_THRESHOLD or zone != "GREEN":
+        tok, zone = _extract_candidate_heat(scanner, cid, info, canonical=canonical)
+        if classify_heat_zone(tok, role=canonical, thresholds=thresholds) != "GREEN" or zone != "GREEN":
             store.mark_exhausted(cid)
             continue
         green_candidates.append((tok, cid, info))
@@ -157,7 +143,7 @@ def _handle_swarm_guard(args: Dict[str, Any], parent_cid: str) -> Optional[Dict[
     if str(args.get("action", "")).strip().lower() != "add":
         return {"decision": "allow"}
     raw_name = str(args.get("name", "")).strip().lower()
-    base_name = re.sub(r"-\d+$", "", raw_name)
+    base_name = _SHARD_SUFFIX_RE.sub("", raw_name)
     if base_name in ("narrator", "monitor"):
         return {"decision": "deny", "reason": "❌ [EDGE SWARM DAEMON BAN]: Spawning narrator or monitor daemons is strictly prohibited to conserve quota."}
     canonical = normalize_role(base_name) or base_name.upper()
@@ -172,47 +158,118 @@ def _handle_swarm_guard(args: Dict[str, Any], parent_cid: str) -> Optional[Dict[
     return {"decision": "allow", "overwrite": overwritten} if overwritten is not None else {"decision": "allow"}
 
 
-def _update_swarm_station_records(raw_name: str, parent_cid: str, field_name: str, field_value: str) -> Optional[str]:
+def _matches_swarm_handle_or_role(cid: str, info: Dict[str, Any], norm_name: str, canonical: str) -> bool:
+    rec_name = str(info.get("swarmName") or "").strip().lower()
+    if rec_name:
+        return rec_name == norm_name
+    if cid.startswith("swarm:"):
+        return cid.lower() == f"swarm:{norm_name}"
+    if _SHARD_SUFFIX_RE.search(norm_name):
+        return False
+    raw_role = str(info.get("role") or info.get("canonicalRole") or "")
+    st_role = normalize_role(raw_role) or raw_role.strip().upper()
+    return st_role == canonical
+
+
+def _matches_swarm_update_target(
+    cid: str,
+    info: Any,
+    norm_name: str,
+    canonical: str,
+    parent_cid: str,
+    include_exhausted: bool,
+) -> bool:
+    if not isinstance(info, dict):
+        return False
+    info_parent = str(info.get("parentConversationId") or "")
+    if parent_cid and info_parent and info_parent != parent_cid:
+        return False
+    blocked = _DEAD_STATUSES if include_exhausted else _NON_ACTIVE_STATUSES
+    if info.get("status", "IDLE") in blocked:
+        return False
+    return _matches_swarm_handle_or_role(cid, info, norm_name, canonical)
+
+
+def _update_swarm_station_records(
+    raw_name: str,
+    parent_cid: str,
+    field_name: str,
+    field_value: str,
+    *,
+    include_exhausted: bool = False,
+) -> Optional[str]:
     facade = sys.modules.get("tools.brigade.orchestrator_guard")
     loader = getattr(facade, "load_active_stations", load_active_stations) if facade else load_active_stations
     saver = getattr(facade, "save_active_stations", save_active_stations) if facade else save_active_stations
-    canonical = resolve_swarm_canonical_role(raw_name)
-    envelope = loader()
+    norm_name = raw_name.strip().lower()
+    canonical = resolve_swarm_canonical_role(norm_name)
     now_iso = datetime.now(timezone.utc).isoformat()
     matched_cid: Optional[str] = None
-    for cid, info in envelope.get_stations().items():
-        if is_active_station_for_role(info, canonical, parent_cid):
-            info[field_name], info["lastActiveAt"] = field_value, now_iso
-            matched_cid = matched_cid or cid
-    if matched_cid is not None:
-        saver(envelope)
+    with StationStore(effective_stations_file()).locked():
+        envelope = loader()
+        for cid, info in envelope.get_stations().items():
+            if _matches_swarm_update_target(cid, info, norm_name, canonical, parent_cid, include_exhausted):
+                info[field_name], info["lastActiveAt"] = field_value, now_iso
+                matched_cid = matched_cid or cid
+        if matched_cid is not None:
+            saver(envelope)
     return matched_cid
+
+
+def _handle_swarm_add_post_tool(
+    payload: Dict[str, Any],
+    args: Dict[str, Any],
+    raw_name: str,
+    parent_cid: str,
+    rp: Optional[Path],
+    extract_cid_fn: Any,
+    fallback_cid_fn: Any,
+) -> None:
+    extracted = extract_cid_fn(payload) or (
+        fallback_cid_fn(payload["transcriptPath"], expected_tool="swarm") if payload.get("transcriptPath") else None
+    )
+    model = str(args.get("model") or resolve_swarm_default_model(raw_name))
+    if extracted:
+        register_station(extracted, raw_name, parent_cid, model=model, swarm_name=raw_name)
+        cid = extracted
+    else:
+        cid = StationStore(effective_stations_file()).register_or_enrich_swarm_station(raw_name, parent_cid, model)
+    if rp:
+        sync_repo_brigade_station(rp, raw_name, cid, model=model)
+
+
+def _resolve_post_tool_callbacks(
+    extract_cid_fn: Any,
+    fallback_cid_fn: Any,
+    resolve_repo_fn: Any,
+) -> Tuple[Any, Any, Any]:
+    if extract_cid_fn is not None and fallback_cid_fn is not None and resolve_repo_fn is not None:
+        return extract_cid_fn, fallback_cid_fn, resolve_repo_fn
+    from tools.brigade.guard.post_tool import _resolve_repo_candidate
+    from tools.brigade.guard.transcript_cid import extract_cid_from_payload, extract_cid_from_transcript_fallback
+
+    return (
+        extract_cid_fn or extract_cid_from_payload,
+        fallback_cid_fn or extract_cid_from_transcript_fallback,
+        resolve_repo_fn or _resolve_repo_candidate,
+    )
 
 
 def _handle_swarm_post_tool(
     payload: Dict[str, Any], args: Dict[str, Any], parent_cid: str,
     extract_cid_fn: Any = None, fallback_cid_fn: Any = None, resolve_repo_fn: Any = None,
 ) -> None:
-    if extract_cid_fn is None or fallback_cid_fn is None or resolve_repo_fn is None:
-        from tools.brigade.guard.transcript_cid import extract_cid_from_payload, extract_cid_from_transcript_fallback
-        from tools.brigade.guard.post_tool import _resolve_repo_candidate
-        extract_cid_fn = extract_cid_fn or extract_cid_from_payload
-        fallback_cid_fn = fallback_cid_fn or extract_cid_from_transcript_fallback
-        resolve_repo_fn = resolve_repo_fn or _resolve_repo_candidate
+    extract_fn, fallback_fn, repo_fn = _resolve_post_tool_callbacks(extract_cid_fn, fallback_cid_fn, resolve_repo_fn)
     action, raw_name = str(args.get("action", "")).strip().lower(), str(args.get("name", "")).strip().lower()
     if not raw_name:
         return
-    rp = resolve_repo_fn(payload)
+    rp = repo_fn(payload)
     if action == "add":
-        cid = extract_cid_fn(payload) or (fallback_cid_fn(payload["transcriptPath"], expected_tool="swarm") if payload.get("transcriptPath") else None) or f"swarm:{raw_name}"
-        model = str(args.get("model") or resolve_swarm_default_model(raw_name))
-        register_station(cid, raw_name, parent_cid, model=model, swarm_name=raw_name)
-        if rp:
-            sync_repo_brigade_station(rp, raw_name, cid, model=model)
+        _handle_swarm_add_post_tool(payload, args, raw_name, parent_cid, rp, extract_fn, fallback_fn)
     elif action == "model":
         new_model = str(args.get("model") or "").strip()
         matched = _update_swarm_station_records(raw_name, parent_cid, "model", new_model) if new_model else None
         if rp and matched:
             sync_repo_brigade_station(rp, raw_name, matched, model=new_model)
     elif action == "kill":
-        _update_swarm_station_records(raw_name, parent_cid, "status", "TERMINATED")
+        _update_swarm_station_records(raw_name, parent_cid, "status", "TERMINATED", include_exhausted=True)

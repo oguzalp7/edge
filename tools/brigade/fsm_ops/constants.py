@@ -5,11 +5,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from tools.brigade.guard.heat_policy import GREEN_HEAT_THRESHOLD, YELLOW_HEAT_THRESHOLD
 from tools.brigade.worktree import is_treehouse_installed as _ORIG_IS_TREEHOUSE_INSTALLED
 from tools.brigade.worktree import is_worktree_backend_available
 
-GREEN_HEAT_THRESHOLD: int = 45_000
-YELLOW_HEAT_THRESHOLD: int = 75_000
 VERIFICATION_TIMEOUT_SECONDS: int = 300
 
 
