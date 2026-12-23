@@ -47,7 +47,7 @@ suggested_skills:
        - **`EXAMINER` İnceleme Ajanı:** Domain sözlüğünü ve sözleşme sınırlarını almak için mutlaka `spec_writer` veya `researcher` üzerinden dallandırılır (`fork: "spec_writer"` veya `fork: "researcher"`). Asla `coder` veya `surgeon` geçmişini devralamaz (Examiner Bias Neutrality Invariant — sıfır teyit yanlılığı).
        - **`SPEC_WRITER`:** Çoklu şartname varyantları (N-Spec / Variant A/B) için klonlanabilir.
        - **`RESEARCHER`:** Çoklu hipotez / kök neden araştırmalarında warm handoff ile dallandırılabilir.
-     - ⚡ **Birleşik Swarm & Neon/Hydrogen SSOT (`tools/brigade/station_models.json`):** Hem `pro` hem `ultra` katmanları birleşik `swarm` aktarımını kullanır; `swarm_ssot.py` etkin katmana ait Neon/Hydrogen modellerini (ve yerel `edge_tier.json` `overrides` değerlerini) alt-süreç açmadan otomatik önyükler.
+     - ⚡ **Birleşik Swarm & Neon/Helium SSOT (`tools/brigade/station_models.json`):** Hem `pro` hem `ultra` katmanları birleşik `swarm` aktarımını kullanır; `swarm_ssot.py` etkin katmana ait Neon/Helium modellerini (ve yerel `edge_tier.json` `overrides` değerlerini) alt-süreç açmadan otomatik önyükler.
    - **Station Zero-Amnesia & P2P Swarm Relay Protocol:**
      1. **Önce Kontrol Et & Yeniden Kullan (`post_message`):** Fil istasyonunda aktif YEŞİL bir çalışan varsa **asla yeni `swarm(action="add")` çağırma**; `swarm_guard.py` (`[INV-ORCH-ELEPHANT-REUSE]`) bunu engeller ve `post_message(text="@{handle} ...")` ile mevcut işçiyi uyandırmayı zorunlu kılar (`tasks` / `n > 1` / `-\d+$` shard fan-out istisnadır).
      2. **Yalnızca Yoksa, Doymuşsa veya Goldfish İse Aç:** `swarm(action="add", name="<role>", brief="...")` çağır (SSOT `model` & `fork` hook tarafından otomatik eklenir).
@@ -74,12 +74,12 @@ suggested_skills:
 # 1. Brigade Durumunu İncele
 brigade status <repo_path>
 
-# 2. Kalıcı İstasyonları Kaydet (aktif katman Neon/Hydrogen SSOT: tools/brigade/station_models.json; opsiyonel --model override)
+# 2. Kalıcı İstasyonları Kaydet (aktif katman Neon/Helium SSOT: tools/brigade/station_models.json; opsiyonel --model override)
 brigade register <repo_path> --role spec_writer --conversation-id <id>
 brigade register <repo_path> --role seam_architect --conversation-id <id>
 brigade register <repo_path> --role coder --conversation-id <id>
 brigade register <repo_path> --role examiner --conversation-id <id>
-brigade register <repo_path> --role qa_engineer --conversation-id <id> --model gemini-4-hydrogen-medium
+brigade register <repo_path> --role qa_engineer --conversation-id <id> --model gemini-helium-medium
 
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>

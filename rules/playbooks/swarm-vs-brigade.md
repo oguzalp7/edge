@@ -57,7 +57,7 @@ When native `/swarm` is chosen for horizontal tasks, the following three rules a
 1. **Daemon Ban (No `narrator`, No `monitor`):**  
    Autonomous swarms MUST NOT spawn standing daemons (`narrator` or `swarm_monitor`). Daemons continuously consume LLM tokens and quota without contributing to code artifacts. The coordinator inspects status via `swarm(action:"status")` on demand.
 2. **Active-Tier SSOT Model Preload & Anti-Graveyard Reuse:**  
-   Canonical Brigade stations preload Neon thinking / Hydrogen execution models from `tools/brigade/station_models.json` (plus per-tier `overrides` in `edge_tier.json`), reuse active GREEN elephants via `post_message`, and follow `brigade advance` `SWARM_RELAY` directives. Ad-hoc helper subagents default to `model: "flash"` unless a higher tier is required.
+   Canonical Brigade stations preload Neon thinking / Helium execution models from `tools/brigade/station_models.json` (plus per-tier `overrides` in `edge_tier.json`), reuse active GREEN elephants via `post_message`, and follow `brigade advance` `SWARM_RELAY` directives. Ad-hoc helper subagents default to `model: "flash"` unless a higher tier is required.
 3. **Role-Scoped CLI Guard & Deterministic Gate on Landing:**  
    `cli_guard.py` restricts lifecycle mutations (`start-slice`, `finish-slice`, `abort`, `confirm-merge`, `triage`, `init`) to the Coordinator, and `python3 tools/gate.py` must pass with exit code 0 before landing.
 

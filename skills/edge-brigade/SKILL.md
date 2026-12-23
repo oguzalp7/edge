@@ -97,7 +97,7 @@ Instead of spawning disposable generalist agents that try to do everything and e
   - **`EXAMINER`:** Fork from `spec_writer` (`fork: "spec_writer"`) or `researcher` (`fork: "researcher"`) to inherit domain vocabulary and specification contracts while remaining 100% unbiased toward implementation diffs. NEVER fork from `coder` or `surgeon`.
   - **`SPEC_WRITER`:** N-Spec / variant cloning.
   - **`RESEARCHER`:** Multi-hypothesis / warm handoff for deep investigations.
-* ⚡ **Neon/Hydrogen SSOT & Live Tier Sync (`tools/brigade/station_models.json`):**  
+* ⚡ **Neon/Helium SSOT & Live Tier Sync (`tools/brigade/station_models.json`):**  
   Both `pro` and `ultra` tiers execute on unified `swarm` transport with live SSOT sync (`edge_tier.json` stores `{tier, branch, overrides, updated_at}` only).
 * 🔁 **Deterministic Mid-Chain P2P Swarm Relay & Role-Scoped CLI Guard (`cli_guard.py`):**  
   Mid-chain stations run `brigade advance` and execute the printed `SWARM_RELAY` `post_message(text="@<next> ...")` directive (`REVIEW` routes to `@coordinator` for fresh Goldfish `EXAMINER`). `cli_guard.py` enforces role-scoped `brigade` CLI ownership across shell/python/wsl wrappers.

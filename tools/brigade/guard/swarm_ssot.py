@@ -64,7 +64,7 @@ def resolve_swarm_default_model(raw_name: str) -> str:
     entry = cfg.get(resolve_swarm_canonical_role(raw_name).lower())
     if isinstance(entry, dict) and entry.get("model"):
         return str(entry["model"])
-    return "gemini-4-hydrogen-high" if tier_name == "ultra" else "gemini-4-hydrogen-medium"
+    return "gemini-helium-high" if tier_name == "ultra" else "gemini-helium-medium"
 
 
 def resolve_swarm_ssot_preload(raw_name: str, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:

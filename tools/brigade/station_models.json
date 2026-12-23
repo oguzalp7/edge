@@ -12,7 +12,7 @@
           "fork": null
         },
         "researcher": {
-          "model": "gemini-4-hydrogen-high",
+          "model": "gemini-helium-high",
           "effort": "high",
           "fork": null
         },
@@ -27,12 +27,12 @@
           "fork": null
         },
         "coder": {
-          "model": "gemini-4-hydrogen-high",
+          "model": "gemini-helium-high",
           "effort": "high",
           "fork": null
         },
         "surgeon": {
-          "model": "gemini-4-hydrogen-high",
+          "model": "gemini-helium-high",
           "effort": "high",
           "fork": null
         },
@@ -42,7 +42,7 @@
           "fork": "spec_writer"
         },
         "qa_engineer": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": "medium",
           "fork": null
         }
@@ -58,7 +58,7 @@
           "fork": null
         },
         "researcher": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": "medium",
           "fork": null
         },
@@ -73,12 +73,12 @@
           "fork": null
         },
         "coder": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": "medium",
           "fork": null
         },
         "surgeon": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": "medium",
           "fork": null
         },
@@ -88,7 +88,7 @@
           "fork": "spec_writer"
         },
         "qa_engineer": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": "medium",
           "fork": null
         }

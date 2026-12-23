@@ -34,7 +34,7 @@ def resolve_subagent_model(model_name: str) -> str:
         return clean
     if "lite" in clean:
         return "flash_lite"
-    if "flash" in clean or "hydrogen" in clean:
+    if "flash" in clean or "helium" in clean or "hydrogen" in clean:
         return "flash"
     if any(tok in clean for tok in ("neon", "opus", "sonnet", "xhigh", "high", "pro")):
         return "pro"

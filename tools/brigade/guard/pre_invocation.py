@@ -43,10 +43,10 @@ def _build_orchestrator_system_message(payload: dict) -> str:
     tier_upper = tier_name.upper()
     model_summary = (
         "thinking `gemini-4-neon-high` (`seam_architect`: `gemini-4-neon-xhigh`), "
-        "`spec_critic`: `claude-opus-5-5-high`, execution `gemini-4-hydrogen-high` (`qa_engineer`: `gemini-4-hydrogen-medium`), `examiner`: `fork=\"spec_writer\"`"
+        "`spec_critic`: `claude-opus-5-5-high`, execution `gemini-helium-high` (`qa_engineer`: `gemini-helium-medium`), `examiner`: `fork=\"spec_writer\"`"
         if tier_name == "ultra"
         else "thinking `gemini-4-neon-medium` (`seam_architect` & `spec_critic`: `gemini-4-neon-high`), "
-        "execution `gemini-4-hydrogen-medium`, `examiner`: `fork=\"spec_writer\"`"
+        "execution `gemini-helium-medium`, `examiner`: `fork=\"spec_writer\"`"
     )
     return (
         f"🚨 [EDGE ORCHESTRATOR ENFORCED — {tier_upper} SWARM MODE]: You are the Sovereign Commander (Orchestrator) in the Green Zone.\n"

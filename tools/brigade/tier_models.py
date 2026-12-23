@@ -12,6 +12,7 @@ VALID_TIERS: Tuple[str, str] = ("pro", "ultra")
 VALID_EFFORT_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "xhigh")
 EFFORT_CAPABLE_FAMILIES: Tuple[str, ...] = (
     "gemini-4-neon",
+    "gemini-helium",
     "gemini-4-hydrogen",
     "gemini-4-carbon",
     "claude-opus-5-5",
@@ -24,23 +25,23 @@ ULTRA_TRANSPORT: str = "swarm"
 
 PRO_STATION_MODELS: Dict[str, str] = {
     "spec_writer": "gemini-4-neon-medium",
-    "researcher": "gemini-4-hydrogen-medium",
+    "researcher": "gemini-helium-medium",
     "spec_critic": "gemini-4-neon-high",
     "seam_architect": "gemini-4-neon-high",
-    "coder": "gemini-4-hydrogen-medium",
-    "surgeon": "gemini-4-hydrogen-medium",
+    "coder": "gemini-helium-medium",
+    "surgeon": "gemini-helium-medium",
     "examiner": "gemini-4-neon-medium",
-    "qa_engineer": "gemini-4-hydrogen-medium",
+    "qa_engineer": "gemini-helium-medium",
 }
 ULTRA_STATION_MODELS: Dict[str, str] = {
     "spec_writer": "gemini-4-neon-high",
-    "researcher": "gemini-4-hydrogen-high",
+    "researcher": "gemini-helium-high",
     "spec_critic": "claude-opus-5-5-high",
     "seam_architect": "gemini-4-neon-xhigh",
-    "coder": "gemini-4-hydrogen-high",
-    "surgeon": "gemini-4-hydrogen-high",
+    "coder": "gemini-helium-high",
+    "surgeon": "gemini-helium-high",
     "examiner": "gemini-4-neon-high",
-    "qa_engineer": "gemini-4-hydrogen-medium",
+    "qa_engineer": "gemini-helium-medium",
 }
 STATION_DESCRIPTIONS: Dict[str, str] = {
     "spec_writer": "Specification Author & Slicer",

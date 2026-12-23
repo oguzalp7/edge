@@ -1,6 +1,6 @@
 ---
 name: edge-pro
-description: Switch Edge Brigade execution tier to Pro mode (branchless runtime switching by default, unified Swarm multi-agent board, Neon thinking + Hydrogen execution models).
+description: Switch Edge Brigade execution tier to Pro mode (branchless runtime switching by default, unified Swarm multi-agent board, Neon thinking + Helium execution models).
 ---
 
 # ⚡ /edge-pro — Activate Edge Brigade Pro Execution Tier
@@ -8,7 +8,7 @@ description: Switch Edge Brigade execution tier to Pro mode (branchless runtime 
 Switches the active Edge Brigade execution environment to **Pro Tier** (branchless runtime toggle by default):
 - **Unified Codebase / Branch Behavior:** Preserves your active Git branch by default (`checkout=False`); pass `--checkout` only if you explicitly want to check out `main`.
 - **Agent Transport:** `swarm` (Collaborative multi-agent message board with `post_message` / `read_board`)
-- **Model Matrix SSOT (`tools/brigade/station_models.json`):** Cost-efficient Neon & Hydrogen models (`gemini-4-neon-medium` for `spec_writer` & `examiner` with `fork="spec_writer"`, `gemini-4-neon-high` for `seam_architect` & `spec_critic`, and `gemini-4-hydrogen-medium` for `coder`, `surgeon`, `researcher`, & `qa_engineer`)
+- **Model Matrix SSOT (`tools/brigade/station_models.json`):** Cost-efficient Neon & Helium models (`gemini-4-neon-medium` for `spec_writer` & `examiner` with `fork="spec_writer"`, `gemini-4-neon-high` for `seam_architect` & `spec_critic`, and `gemini-helium-medium` for `coder`, `surgeon`, `researcher`, & `qa_engineer`)
 - **Runtime Guardrails:** PreTool hooks automatically preload active-tier SSOT `model`/`effort`/`fork` into `swarm(action="add")` calls, enforce the **Swarm Anti-Graveyard Guard** (`post_message` reuse of active GREEN elephants + stale-TTL recovery), and block `narrator`/`monitor` daemons.
 
 ---
