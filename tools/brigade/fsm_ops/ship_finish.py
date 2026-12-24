@@ -99,14 +99,9 @@ class FsmShipFinishMixin:
         if open_pr:
             return self._finish_slice_via_pr(ticket, auto_merge_two_way=auto_merge_two_way, offline=offline)
 
-        tracker_warn = {"msg": ""}
         finalized = {"done": False}
 
         def _finalize_inside_lock() -> None:
-            t_ok, t_msg = complete_ticket_tracker_issue(self.target_repo, ticket, offline=offline)
-            if not t_ok:
-                print(f"[WARN] {t_msg}")
-                tracker_warn["msg"] = t_msg
             self._finalize_active_slice(
                 f"Slice {ticket.ticket_id} finished and merged cleanly.",
                 outcome="FINISHED",
@@ -122,6 +117,8 @@ class FsmShipFinishMixin:
             return False, f"Finish slice failed: {msg}"
         if not finalized["done"]:
             _finalize_inside_lock()
-        if tracker_warn["msg"]:
-            msg = f"{msg} (Warning: {tracker_warn['msg']})"
+        t_ok, t_msg = complete_ticket_tracker_issue(self.target_repo, ticket, offline=offline)
+        if not t_ok:
+            print(f"[WARN] {t_msg}")
+            msg = f"{msg} (Warning: {t_msg})"
         return True, msg

@@ -118,9 +118,6 @@ class FsmStagingSyncMixin:
             print(f"[WARN] Failed to cleanly return worktree: {wt_msg}")
 
     def _run_post_merge_cleanup(self, ticket: Ticket) -> None:
-        finalize_cb = getattr(self, "_post_merge_finalize", None)
-        if callable(finalize_cb):
-            finalize_cb()
         self._release_completed_worktree(ticket)
         try:
             call_facade("FlightRecorder", FlightRecorder)(self.target_repo, ticket.ticket_id).mark_status("RESOLVED")
@@ -150,10 +147,13 @@ class FsmStagingSyncMixin:
             )
             if code != 0:
                 return "failed", f"Failed to fast-forward merge {ticket.branch_name} into {self.state.base_branch}: {merge_err or merge_out}", {}
-            self._run_post_merge_cleanup(ticket)
-            return "merged", f"Ticket {ticket.ticket_id} successfully merged into {self.state.base_branch} and worktree released to pool.", {"output": merge_out}
+            finalize_cb = getattr(self, "_post_merge_finalize", None)
+            if callable(finalize_cb):
+                finalize_cb()
         finally:
             release_merge_lock(self.target_repo, slice_id)
+        self._run_post_merge_cleanup(ticket)
+        return "merged", f"Ticket {ticket.ticket_id} successfully merged into {self.state.base_branch} and worktree released to pool.", {"output": merge_out}
 
     def guard_staging_to_completed(self) -> Tuple[bool, str, Dict[str, Any]]:
         """Executes optimistic unlocked rebase+verify, then short merge.lock ff-only landing."""

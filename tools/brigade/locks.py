@@ -1,12 +1,13 @@
 """Self-healing stdlib file locks for concurrent Brigade slices."""
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Optional
 
 from tools.common import fs as common_fs
 
@@ -44,12 +45,12 @@ def qa_lock_path(repo_root: Path) -> Path:
     return Path(repo_root) / LOCKS_DIR_REL / "qa.lock"
 
 
-def brigade_lock(repo_root: Path, *, stale_ttl: float = 5.0, timeout: float = 5.0) -> Iterator[bool]:
+def brigade_lock(repo_root: Path, *, stale_ttl: float = 5.0, timeout: float = 5.0) -> AbstractContextManager[bool]:
     """Acquire shared brigade.json lock via tools.common.fs.file_lock."""
     return common_fs.file_lock(brigade_lock_path(repo_root), stale_ttl=stale_ttl, timeout=timeout)
 
 
-def admission_lock(repo_root: Path, *, stale_ttl: float = 5.0, timeout: float = 5.0) -> Iterator[bool]:
+def admission_lock(repo_root: Path, *, stale_ttl: float = 5.0, timeout: float = 5.0) -> AbstractContextManager[bool]:
     """Acquire shared admission lock via tools.common.fs.file_lock."""
     return common_fs.file_lock(admission_lock_path(repo_root), stale_ttl=stale_ttl, timeout=timeout)
 
@@ -62,9 +63,30 @@ def _read_lock_meta(lock_path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _is_windows_pid_alive(pid: int) -> bool:
+    import ctypes
+
+    process_query_limited = 0x1000
+    error_access_denied = 5
+    still_active = 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(process_query_limited, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == error_access_denied
+    try:
+        exit_code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return True
+        return exit_code.value == still_active
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _is_pid_alive(pid: Any) -> bool:
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
+    if os.name == "nt":
+        return _is_windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
         return True
