@@ -12,6 +12,7 @@ from typing import Dict, Iterator, List, Optional, Protocol, Sequence, Tuple, Un
 
 from tools.common.env import get_wsl_distro
 from tools.common.paths import WSL_DISTRO, is_wsl_path, normalize_target_path, to_wsl_path
+from tools.common.runner import resolve_windows_argv
 from .models import TrackerAuthError, TrackerBackendKind, TrackerComment, TrackerError, TrackerIssue
 
 AUTH_REMEDIATION = "Run `gh auth login` / `gh-axi setup` to authenticate, or pass `--offline` / set `EDGE_TRACKER=local` for local mode."
@@ -133,7 +134,7 @@ def _build_exec_args(cmd: Sequence[str], cwd: Union[str, Path]) -> Tuple[List[st
         wsl_cwd = to_wsl_path(cwd)
         return [*_wsl_prefix(), "bash", "-c", f"cd {shlex.quote(wsl_cwd)} && {shlex.join(list(cmd))}"], None
     norm = normalize_target_path(cwd)
-    return list(cmd), str(norm) if norm.exists() else None
+    return resolve_windows_argv(cmd), str(norm) if norm.exists() else None
 
 
 def run_tracker_cmd(cmd: Sequence[str], cwd: Union[str, Path], *, strip: bool = False, timeout: int = 120) -> Tuple[int, str, str]:
