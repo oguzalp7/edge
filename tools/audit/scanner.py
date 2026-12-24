@@ -75,12 +75,12 @@ class FileScanner:
         if content is None:
             return
         try:
-            rel_path = str(filepath.relative_to(root))
+            rel_path = filepath.relative_to(root).as_posix()
         except ValueError:
             try:
-                rel_path = str(filepath.resolve().relative_to(root.resolve()))
+                rel_path = filepath.resolve().relative_to(root.resolve()).as_posix()
             except ValueError:
-                rel_path = str(filepath.resolve().relative_to(target_dir.resolve()))
+                rel_path = filepath.resolve().relative_to(target_dir.resolve()).as_posix()
         file_metric = HealthScorer.score_file(
             adapter.analyze(
                 path=filepath,

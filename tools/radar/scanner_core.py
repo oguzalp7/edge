@@ -35,7 +35,16 @@ def _resolve_file_lcov(lcov_records: Dict[str, Any], repo_path: Path, fmetric: A
     return None
 
 
+def _normalize_rel(path_str: str) -> str:
+    """Normalizes relative path separators to POSIX forward slashes without leading ./."""
+    norm = path_str.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
 def _scan_action_sql_leaks(fmetric: Any, rel: str, findings: List[LedgerItem]) -> None:
+    rel = _normalize_rel(rel)
     if not rel.startswith(("src/actions/", "actions/")):
         return
     try:
@@ -68,11 +77,17 @@ def scan_core_findings(repo_path: Path, file_paths: Optional[List[str]] = None) 
     explicit = profiles.source in ("explicit", "explicit_none")
     check_leaks = not explicit or is_stack_gate_enabled(profiles, "layer_leakage")
     check_ts = not explicit or has_profile_capability(profiles, "typescript")
-    summary = FileScanner().scan(target_dir, scoped_files=file_paths)
+    normalized_files = (
+        [_normalize_rel(p) for p in file_paths]
+        if file_paths is not None
+        else None
+    )
+    normalized_scope = set(normalized_files) if normalized_files is not None else None
+    summary = FileScanner().scan(target_dir, scoped_files=normalized_files)
     ts_auditor, lcov_records, findings = TsDisciplineAuditor(repo_path), _load_lcov(repo_path), []
     for fmetric in summary.file_results:
-        rel = fmetric.rel_path[2:] if fmetric.rel_path.startswith("./") else fmetric.rel_path
-        if file_paths is not None and rel not in file_paths:
+        rel = _normalize_rel(fmetric.rel_path)
+        if normalized_scope is not None and rel not in normalized_scope:
             continue
         if check_leaks:
             _scan_action_sql_leaks(fmetric, rel, findings)
