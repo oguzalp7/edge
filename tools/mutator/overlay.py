@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 import shutil
+import stat
+import subprocess
 from typing import Dict, List, Optional, Set, Union
 import uuid
 
@@ -68,13 +70,78 @@ def _copy_profile_configs(repo: Path, overlay: Path) -> None:
             shutil.copy2(cfg_path, overlay / cfg)
 
 
+def _is_reparse_link(path: Path) -> bool:
+    """Return True if path is a symlink or a Windows directory junction."""
+    if path.is_symlink():
+        return True
+    if hasattr(path, "is_junction") and path.is_junction():
+        return True
+    if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+        return True
+    if os.name == "nt":
+        try:
+            st = os.lstat(path)
+            return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+        except OSError:
+            return False
+    return False
+
+
+def _try_win_junction(src: Path, dst: Path) -> bool:
+    """Attempt to create an NTFS directory junction on Windows."""
+    try:
+        import _winapi
+
+        if hasattr(_winapi, "CreateJunction"):
+            _winapi.CreateJunction(str(src), str(dst))
+            return True
+    except (ImportError, AttributeError, OSError):
+        pass
+    try:
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(dst), str(src)],
+            check=True,
+            capture_output=True,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _create_dir_fallback(src: Path, dst: Path) -> None:
+    """Create a Windows directory junction or copy directory as fallback."""
+    if os.name == "nt" and _try_win_junction(src, dst):
+        return
+    try:
+        shutil.copytree(src, dst)
+    except OSError:
+        pass
+
+
+def _create_file_fallback(src: Path, dst: Path) -> None:
+    """Create a hardlink or copy file when symlink creation fails."""
+    try:
+        os.link(src, dst)
+        return
+    except OSError:
+        pass
+    try:
+        shutil.copy2(src, dst)
+    except OSError:
+        pass
+
+
 def _safe_symlink(src: Path, dst: Path, is_dir: bool) -> None:
-    if dst.exists():
+    """Materialize a symlink from dst to src, with non-admin Windows fallbacks."""
+    if dst.exists() or _is_reparse_link(dst):
         return
     try:
         os.symlink(src, dst, target_is_directory=is_dir)
-    except Exception:
-        pass
+    except OSError:
+        if is_dir:
+            _create_dir_fallback(src, dst)
+        else:
+            _create_file_fallback(src, dst)
 
 
 def _populate_dir(repo: Path, overlay: Path, current_rel: Path, required_dirs: Set[str]) -> None:
@@ -123,22 +190,39 @@ def create_worker_overlay(
     return overlay
 
 
-def _remove_entry(path: Path, is_dir: bool) -> None:
+def _remove_reparse_link(path: Path) -> None:
+    """Remove a symlink or Windows directory junction without touching its target."""
     try:
-        path.rmdir() if (is_dir and not path.is_symlink()) else path.unlink()
-    except Exception:
+        if path.is_symlink():
+            path.unlink()
+        else:
+            path.rmdir()
+    except OSError:
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+
+
+def _remove_tree_safe(path: Path) -> None:
+    """Recursively remove a directory tree without descending into symlinks or junctions."""
+    if _is_reparse_link(path):
+        _remove_reparse_link(path)
+        return
+    try:
+        if path.is_dir():
+            for child in list(path.iterdir()):
+                _remove_tree_safe(child)
+            path.rmdir()
+        else:
+            path.unlink()
+    except OSError:
         pass
 
 
 def cleanup_worker_overlay(overlay_path: Union[Path, str]) -> None:
-    """Safely remove worker overlay without following symlinks into the real repo."""
+    """Safely remove worker overlay without following symlinks or junctions into the real repo."""
     overlay = Path(overlay_path)
-    if not overlay.exists() and not overlay.is_symlink():
+    if not overlay.exists() and not _is_reparse_link(overlay):
         return
-    for root_str, dirs, files in os.walk(overlay, topdown=False, followlinks=False):
-        root_p = Path(root_str)
-        for f in files:
-            _remove_entry(root_p / f, False)
-        for d in dirs:
-            _remove_entry(root_p / d, True)
-    _remove_entry(overlay, True)
+    _remove_tree_safe(overlay)

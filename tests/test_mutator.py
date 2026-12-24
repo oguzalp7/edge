@@ -5,6 +5,8 @@ materialized Next.js @/ alias overlays with config physical copies, leak-free cl
 and differential result caching.
 """
 
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -221,9 +223,20 @@ class TestWorkerOverlay:
             assert overlay_test.is_file()
             assert not overlay_test.is_symlink(), "Dependent test importing @/ alias must be materialized"
 
-            # Verify untouched node_modules is symlinked
+            # Verify untouched node_modules is symlinked or linked via Windows directory junction
             overlay_nm = overlay / "node_modules"
-            assert overlay_nm.is_symlink()
+            assert overlay_nm.exists(), "node_modules must be materialized in overlay"
+            is_junction = hasattr(overlay_nm, "is_junction") and overlay_nm.is_junction()
+            if not is_junction and os.name == "nt":
+                st = os.lstat(overlay_nm)
+                is_junction = bool(
+                    getattr(st, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+                )
+            assert overlay_nm.is_symlink() or is_junction, (
+                "node_modules must be a symlink or Windows directory junction"
+            )
+            assert (overlay_nm / "dummy_pkg" / "index.js").is_file()
 
         finally:
             # Tear down overlay
@@ -234,7 +247,76 @@ class TestWorkerOverlay:
             assert billing_ts.exists()
             assert billing_ts.read_text(encoding="utf-8") == billing_original
             assert (node_modules / "index.js").exists()
+            assert (node_modules / "index.js").read_text(encoding="utf-8") == "module.exports = {};"
             assert unchanged_ts.exists()
+
+    def test_worker_overlay_fallback_when_symlink_denied(self, tmp_path, monkeypatch):
+        """
+        Verifies overlay materialization and leak-free cleanup when os.symlink
+        raises OSError(1314, 'privilege not held') (non-admin Windows).
+        1. Sibling regular files (e.g. src/core/helper.ts and README.md) are materialized.
+        2. Unrelated directories (e.g. node_modules) are accessible in the overlay.
+        3. cleanup_worker_overlay removes the overlay without deleting or mutating source repo files.
+        """
+        repo_root = tmp_path / "repo_no_symlink"
+        repo_root.mkdir()
+
+        (repo_root / "package.json").write_text('{"name": "no-symlink-repo"}', encoding="utf-8")
+        readme_md = repo_root / "README.md"
+        readme_original = "# Test Repo\n"
+        readme_md.write_text(readme_original, encoding="utf-8")
+
+        src_core = repo_root / "src" / "core"
+        src_core.mkdir(parents=True)
+        billing_ts = src_core / "billing.ts"
+        billing_original = "export function calculateTotal(qty: number): number { return qty * 10; }"
+        billing_ts.write_text(billing_original, encoding="utf-8")
+
+        helper_ts = src_core / "helper.ts"
+        helper_original = "export const TAX_RATE = 0.2;\n"
+        helper_ts.write_text(helper_original, encoding="utf-8")
+
+        node_modules_pkg = repo_root / "node_modules" / "dummy_pkg"
+        node_modules_pkg.mkdir(parents=True)
+        nm_index = node_modules_pkg / "index.js"
+        nm_original = "module.exports = { ok: true };\n"
+        nm_index.write_text(nm_original, encoding="utf-8")
+
+        def _deny_symlink(*args, **kwargs):
+            raise OSError(1314, "privilege not held")
+
+        monkeypatch.setattr(os, "symlink", _deny_symlink)
+
+        mutated_bytes = b"export function calculateTotal(qty: number): number { return qty / 10; }"
+        overlay = create_worker_overlay(repo_root, "src/core/billing.ts", mutated_bytes)
+
+        try:
+            assert overlay.exists()
+            assert (overlay / "src" / "core" / "billing.ts").read_bytes() == mutated_bytes
+
+            # Sibling regular files must still be materialized despite symlink denial
+            overlay_helper = overlay / "src" / "core" / "helper.ts"
+            assert overlay_helper.is_file(), "Sibling file src/core/helper.ts must be materialized in overlay"
+            assert overlay_helper.read_text(encoding="utf-8") == helper_original
+
+            overlay_readme = overlay / "README.md"
+            assert overlay_readme.is_file(), "Top-level sibling file README.md must be materialized in overlay"
+            assert overlay_readme.read_text(encoding="utf-8") == readme_original
+
+            # Unrelated directory must still be accessible in overlay
+            overlay_nm = overlay / "node_modules"
+            assert overlay_nm.exists(), "node_modules must be materialized in overlay when symlink is denied"
+            assert (overlay_nm / "dummy_pkg" / "index.js").read_text(encoding="utf-8") == nm_original
+        finally:
+            cleanup_worker_overlay(overlay)
+            assert not overlay.exists()
+
+            # Source repo files and target directory contents must remain intact
+            assert billing_ts.read_text(encoding="utf-8") == billing_original
+            assert helper_ts.read_text(encoding="utf-8") == helper_original
+            assert readme_md.read_text(encoding="utf-8") == readme_original
+            assert nm_index.exists()
+            assert nm_index.read_text(encoding="utf-8") == nm_original
 
 
 class TestDifferentialRunner:
@@ -275,7 +357,7 @@ class TestDifferentialRunner:
             encoding="utf-8"
         )
 
-        test_cmd = ["python3", "-m", "unittest", "tests/test_calc.py"]
+        test_cmd = [sys.executable, "-m", "unittest", "tests/test_calc.py"]
 
         summary = run_mutation_suite(
             repo_root=repo_root,
@@ -373,7 +455,7 @@ class TestSDLAndRegexFallback:
         assert all(getattr(s, "op_category", None) == "sdl" and s.category == "SDL" for s in sites_sdl)
         assert all(s.mutant == "pass  # [SDL-DELETED]" for s in sites_sdl)
 
-        mutated_text = apply_mutation(py_code.encode("utf-8"), sites_sdl[0]).decode("utf-8")
+        mutated_text = apply_mutation(py_file.read_bytes(), sites_sdl[0]).decode("utf-8")
         assert "    pass  # [SDL-DELETED]" in mutated_text
 
 
@@ -472,7 +554,7 @@ class TestImporterCacheDiffAndRecursive:
         summary = run_fn(
             repo_root=repo,
             target_file=calc_py,
-            test_cmd=["python3", "-m", "unittest", "tests/test_calc.py"],
+            test_cmd=[sys.executable, "-m", "unittest", "tests/test_calc.py"],
             mode="sdl",
             diff_only=True,
             base_ref="HEAD~1",
@@ -523,7 +605,7 @@ class TestImporterCacheDiffAndRecursive:
 
         rec_summary = run_rec_fn(
             repo_root=repo,
-            test_cmd=["python3", "-m", "unittest", "tests/test_all.py"],
+            test_cmd=[sys.executable, "-m", "unittest", "tests/test_all.py"],
             mode="sdl",
         )
         assert isinstance(rec_summary, rec_cls)
