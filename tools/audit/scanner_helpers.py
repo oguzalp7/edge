@@ -69,7 +69,7 @@ def resolve_scoped_path(
     file_entry: str, root: Path, target_dir: Path
 ) -> Optional[Path]:
     """Resolves a scoped file entry against workspace root or target_dir."""
-    p = Path(file_entry)
+    p = Path(file_entry.replace("\\", "/"))
     if p.is_absolute():
         resolved_p = p.resolve()
     else:
