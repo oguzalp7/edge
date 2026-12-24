@@ -99,3 +99,44 @@ _POLICY_KEY_START_RE = re.compile(r"^\s*([A-Za-z0-9_$]+)\s*:\s*\{")
 
 
 _EXPORT_SPEC_RE = re.compile(r"\bexport\s+(?:type\s+)?\{([^}]*)\}")
+
+
+_ALLOWLIST_REASON_PREFIX = "Allowlisted (SHA-256 verified): "
+
+
+_PUBLIC_AUTH_FN_RE = re.compile(
+    r"^(?:handle|post|do)?(?:login|signin|register|signup|forgotpassword|resetpassword|verifyemail|logout)(?:user|account)?(?:action|handler)?$",
+    re.IGNORECASE,
+)
+
+
+_PUBLIC_AUTH_ROUTE_RE = re.compile(
+    r"(?:^|/)(?:api/)?auth/(?:login|register|signup|signin|forgot-password|reset-password|verify-email|logout)(?:/route)?\.[jt]sx?$",
+    re.IGNORECASE,
+)
+
+
+_PUBLIC_POLICY_KEY_RE = re.compile(
+    r"^[A-Za-z0-9_$]*AUTH_POLICIES[A-Za-z0-9_$]*\.(?:login|signin|register|signup|forgotpassword|resetpassword|verifyemail|logout)$",
+    re.IGNORECASE,
+)
+
+
+_PUBLIC_POLICY_INTENT_RE = re.compile(r"\bpublicAuth\s*:\s*true\b")
+
+
+_AUTH_MODE_FIELD_RE = re.compile(r"\bauthMode\s*:")
+
+
+_AUTH_MODE_PUBLIC_VAL_RE = re.compile(r"\s*[\"']public[\"']")
+
+
+_RATE_LIMIT_RE = re.compile(r"\b(?:checkRateLimit|enforceRateLimit|assertRateLimit|rateLimit)\s*\(")
+
+
+_CRED_VERIFY_RE = re.compile(
+    r"\b(?:verifyPassword|hashPassword|comparePassword|verifyCredentials|argon2\.(?:verify|hash)|bcrypt\.(?:compare|hash)|scrypt|pbkdf2)\s*\("
+)
+
+
+_IMPORT_BINDING_RE = re.compile(r"\bimport\s+(?:type\s+)?([^;\n]*?)\s+from\s+")

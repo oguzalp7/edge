@@ -70,14 +70,18 @@ def _select_active_targets(
     recursive: bool,
     changed_files: Optional[List[str]],
     repo: Path,
+    forced_files: Optional[Set[str]] = None,
 ) -> Set[str]:
     scope_tokens = _expand_scopes(scopes)
     diff_set = _resolve_diff_set(repo, diff_only, base_ref, changed_files)
     scan_all = recursive or (not scope_tokens and diff_set is None)
-    return {
+    active = {
         rel for rel in sources
         if _is_target_selected(rel, shas[rel], prior_units.get(rel), scan_all, scope_tokens, diff_set)
     }
+    if forced_files:
+        active |= forced_files & set(sources.keys())
+    return active
 
 
 def _finding_rel_path(finding: SecurityFinding) -> str:

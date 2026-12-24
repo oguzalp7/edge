@@ -117,3 +117,6 @@ def register_ship_audit_parsers(subparsers: Any) -> None:
     p_sec.add_argument("--profile", choices=["quick", "standard", "deep"], default="standard", help="Audit depth profile")
     p_sec.add_argument("--no-triage", action="store_true", help="Do not auto-triage confirmed findings")
     p_sec.add_argument("--format", choices=["toon", "json", "markdown"], default="toon", help="Output format")
+    p_sec.add_argument("--allowlist-add", default=None, help="Finding ID to pin into .edge/security/allowlist.json")
+    p_sec.add_argument("--reason", default=None, help="Justification reason for --allowlist-add")
+    p_sec.add_argument("--approved-by", default="captain", help="Approver identifier for --allowlist-add")

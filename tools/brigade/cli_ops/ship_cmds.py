@@ -77,9 +77,26 @@ def cmd_smoke_routes(args: argparse.Namespace) -> int:
     return 0 if report.all_navigable else 1
 
 
+def _handle_allowlist_add(repo_path: Path, args: argparse.Namespace) -> int:
+    add_entry = resolve_symbol("add_allowlist_entry", "tools.brigade.security.allowlist")
+    ok, msg = add_entry(
+        repo_path=repo_path,
+        finding_id=str(args.allowlist_add),
+        reason=str(getattr(args, "reason", None) or ""),
+        approved_by=str(getattr(args, "approved_by", None) or "captain"),
+    )
+    if not ok:
+        print(f"❌ allowlist-add failed: {msg}", file=sys.stderr)
+        return 1
+    print(f"✅ {msg}")
+    return 0
+
+
 def cmd_security_audit(args: argparse.Namespace) -> int:
-    """Run incremental 4-class security audit."""
+    """Run incremental 4-class security audit or pin a finding in the SHA-256 allowlist."""
     repo_path = normalize_target_path(args.repo)
+    if getattr(args, "allowlist_add", None):
+        return _handle_allowlist_add(repo_path, args)
     raw_scopes = list(getattr(args, "scope", None) or [])
     report = resolve_symbol("run_security_audit", "tools.brigade.security_audit")(
         repo_path=repo_path, scopes=raw_scopes or None, diff_only=bool(getattr(args, "diff_only", False)),
