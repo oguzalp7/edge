@@ -75,18 +75,26 @@ def _call_resolve_windows_argv(
     monkeypatch: pytest.MonkeyPatch,
     argv: List[str],
     which_fn: Callable[[str], Optional[str]],
+    *,
+    os_name: Optional[str] = None,
 ) -> List[str]:
     assert hasattr(runner, "resolve_windows_argv"), (
         "tools.common.runner must define resolve_windows_argv"
     )
     fn = runner.resolve_windows_argv
     params = inspect.signature(fn).parameters
+    kwargs: Dict[str, Any] = {}
+    if "os_name" in params and os_name is not None:
+        kwargs["os_name"] = os_name
+    elif os_name is not None:
+        monkeypatch.setattr(runner.os, "name", os_name)
     if "which_fn" in params:
-        return fn(argv, which_fn=which_fn)
+        kwargs["which_fn"] = which_fn
+        return fn(argv, **kwargs)
     monkeypatch.setattr(shutil, "which", which_fn)
     if hasattr(runner, "shutil"):
         monkeypatch.setattr(runner.shutil, "which", which_fn)
-    return fn(argv)
+    return fn(argv, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -260,32 +268,30 @@ def test_resolve_windows_argv_unwraps_npm_shims_falls_back_for_batch_and_noops_o
 
     # 1. POSIX: strictly a no-op (never rewrites argv)
     with monkeypatch.context() as mp:
-        mp.setattr(runner.os, "name", "posix")
-        posix_bare = _call_resolve_windows_argv(mp, ["gh-axi", "api", "/user"], fake_which)
-        posix_path = _call_resolve_windows_argv(mp, [npm_shim_str, "--version"], fake_which)
+        posix_bare = _call_resolve_windows_argv(mp, ["gh-axi", "api", "/user"], fake_which, os_name="posix")
+        posix_path = _call_resolve_windows_argv(mp, [npm_shim_str, "--version"], fake_which, os_name="posix")
     assert posix_bare == ["gh-axi", "api", "/user"]
     assert posix_path == [npm_shim_str, "--version"]
 
     # 2. Windows: unwraps npm .cmd and .bat shims to [node_exe, script_js, *args],
     #    falls back safely for non-node .cmd/.bat shims, and is a no-op for .exe / unknown / empty.
     with monkeypatch.context() as mp:
-        mp.setattr(runner.os, "name", "nt")
         unwrapped_cmd = _call_resolve_windows_argv(
-            mp, ["gh-axi", "api", "/user", "a & b"], fake_which
+            mp, ["gh-axi", "api", "/user", "a & b"], fake_which, os_name="nt"
         )
         unwrapped_bat = _call_resolve_windows_argv(
-            mp, ["custom-cli", "--flag"], fake_which
+            mp, ["custom-cli", "--flag"], fake_which, os_name="nt"
         )
         fallback_cmd = _call_resolve_windows_argv(
-            mp, ["plain-tool", "--version"], fake_which
+            mp, ["plain-tool", "--version"], fake_which, os_name="nt"
         )
         fallback_bat = _call_resolve_windows_argv(
-            mp, ["plain-bat", "--help"], fake_which
+            mp, ["plain-bat", "--help"], fake_which, os_name="nt"
         )
-        exe_bare = _call_resolve_windows_argv(mp, ["git", "status"], fake_which)
-        exe_explicit = _call_resolve_windows_argv(mp, [git_exe_str, "status"], fake_which)
-        unknown_cmd = _call_resolve_windows_argv(mp, ["not-installed-xyz", "--v"], fake_which)
-        empty_cmd = _call_resolve_windows_argv(mp, [], fake_which)
+        exe_bare = _call_resolve_windows_argv(mp, ["git", "status"], fake_which, os_name="nt")
+        exe_explicit = _call_resolve_windows_argv(mp, [git_exe_str, "status"], fake_which, os_name="nt")
+        unknown_cmd = _call_resolve_windows_argv(mp, ["not-installed-xyz", "--v"], fake_which, os_name="nt")
+        empty_cmd = _call_resolve_windows_argv(mp, [], fake_which, os_name="nt")
 
     # Assert npm .cmd unwrap -> [node_exe, script_js, *args]
     assert len(unwrapped_cmd) == 5
