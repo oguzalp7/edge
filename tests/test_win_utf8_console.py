@@ -289,7 +289,10 @@ def test_dispatch_cmd_sets_pythonutf8_preserves_lf_and_zero_labels() -> None:
     _assert_no_batch_goto_or_labels(win_block, "hooks/dispatch.cmd")
 
 
-@pytest.mark.parametrize("rel_path", ["bin/brigade.cmd", "bin/edge-doctor.cmd"])
+@pytest.mark.parametrize(
+    "rel_path",
+    ["bin/brigade.cmd", "bin/edge-doctor.cmd", "bin/edge.cmd", "bin/edge-distill.cmd"],
+)
 def test_bin_cmd_wrappers_set_pythonutf8_preserve_crlf_and_zero_labels(rel_path: str) -> None:
     cmd_path = REPO_ROOT / rel_path
     assert cmd_path.is_file(), f"Missing Windows wrapper {rel_path}"
@@ -392,6 +395,9 @@ def _ast_imports_tools_common(tree: ast.AST) -> bool:
         ("tools/tracker/cli.py", False),
         ("tools/gnhf/cli.py", False),
         ("tools/mutator/cli.py", False),
+        ("tools/cli.py", False),
+        ("tools/node/cli.py", False),
+        ("tools/brigade/tier.py", False),
         ("tools/brigade/orchestrator_guard.py", True),
     ],
 )

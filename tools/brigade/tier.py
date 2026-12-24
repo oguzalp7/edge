@@ -168,6 +168,9 @@ def _cli_switch(argv: List[str]) -> int:
 
 def main() -> int:
     """CLI entrypoint for status, switch, and set-model actions."""
+    from tools.common.console import setup_utf8_console
+
+    setup_utf8_console()
     if len(sys.argv) < 2:
         print("Usage: tier.py status [repo] | tier.py switch <pro|ultra> [repo] [--checkout] | tier.py set-model <role> <model>")
         return 1
