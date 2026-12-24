@@ -7,6 +7,7 @@ from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.models import StationRole
 from tools.brigade.slice_store import load_shared_stations, update_shared_station
 from tools.common import normalize_target_path
+from tools.common.fs import resolve_target_repo_root
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -64,7 +65,7 @@ def cmd_unregister(args: argparse.Namespace) -> int:
 
 def cmd_stations(args: argparse.Namespace) -> int:
     """Print registered kitchen stations."""
-    repo_path = normalize_target_path(args.repo)
+    repo_path = resolve_target_repo_root(normalize_target_path(args.repo))
     stations = load_shared_stations(repo_path)
     print("\n=======================================================")
     print("🏛️  EDGE BRIGADE — REGISTERED STATIONS")
@@ -86,8 +87,9 @@ def cmd_stations(args: argparse.Namespace) -> int:
 
 def cmd_triage(args: argparse.Namespace) -> int:
     """Triage next debt item from radar ledger."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
+    if err_rc is not None:
+        return err_rc
     whitelist = [w.strip() for w in args.whitelist.split(",")] if getattr(args, "whitelist", None) else None
     blacklist = [b.strip() for b in args.blacklist.split(",")] if getattr(args, "blacklist", None) else None
     transcript_path = Path(args.transcript) if getattr(args, "transcript", None) else None

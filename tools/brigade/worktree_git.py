@@ -116,15 +116,12 @@ def _cleanup_slice_branch(norm_repo: Path, branch_name: str, base_branch: str, p
     """Clean up slice branch without ever losing unmerged commits."""
     if branch_name in _PROTECTED_BRANCHES or branch_name == base_branch:
         return ""
-    ref_code, _, _ = runner(["git", "show-ref", "--verify", f"refs/heads/{branch_name}"], cwd=norm_repo, timeout=15)
-    if ref_code != 0:
+    if runner(["git", "show-ref", "--verify", f"refs/heads/{branch_name}"], cwd=norm_repo, timeout=15)[0] != 0:
         return ""
-    b_code, _, _ = runner(["git", "rev-parse", "--verify", base_branch], cwd=norm_repo, timeout=15)
-    base_ref = base_branch if b_code == 0 else "HEAD"
+    base_ref = base_branch if runner(["git", "rev-parse", "--verify", base_branch], cwd=norm_repo, timeout=15)[0] == 0 else "HEAD"
     if preserve_commits:
         return _preserve_aborted_branch(norm_repo, branch_name, base_ref, runner)
-    anc_code, _, _ = runner(["git", "merge-base", "--is-ancestor", branch_name, base_ref], cwd=norm_repo, timeout=15)
-    if anc_code == 0:
+    if runner(["git", "merge-base", "--is-ancestor", branch_name, base_ref], cwd=norm_repo, timeout=15)[0] == 0:
         runner(["git", "branch", "-d", branch_name], cwd=norm_repo, timeout=15)
         return f"Deleted merged branch '{branch_name}'."
     return f"Kept unmerged branch '{branch_name}'."
@@ -158,7 +155,17 @@ def _hydrate_env_files(repo_path: Path, wt_path: Path) -> None:
                 shutil.copy2(entry, dest)
 
 
-def acquire_git_worktree(repo_path: Path, branch_name: str, timeout: int = 60, runner: RunnerFn = run_command) -> Tuple[bool, str, str]:
+def _build_worktree_add_cmd(wt_path: Path, branch_name: str, ref_exists: bool, base_branch: Optional[str]) -> List[str]:
+    if ref_exists:
+        return ["git", "worktree", "add", str(wt_path), branch_name]
+    cmd = ["git", "worktree", "add", "-b", branch_name, str(wt_path)]
+    return [*cmd, base_branch] if base_branch else cmd
+
+
+def acquire_git_worktree(
+    repo_path: Path, branch_name: str, timeout: int = 60,
+    runner: RunnerFn = run_command, base_branch: Optional[str] = None,
+) -> Tuple[bool, str, str]:
     """Acquire or reuse an isolated native git worktree outside the repository root."""
     norm_repo = normalize_target_path(repo_path)
     if (err := _validate_git_repo_head(norm_repo, runner)) is not None:
@@ -171,7 +178,7 @@ def acquire_git_worktree(repo_path: Path, branch_name: str, timeout: int = 60, r
     if wt_path.exists() and str(wt_path.resolve()) not in active_paths:
         shutil.rmtree(wt_path, ignore_errors=True)
     ref_code, _, _ = runner(["git", "show-ref", "--verify", f"refs/heads/{branch_name}"], cwd=norm_repo, timeout=15)
-    cmd = ["git", "worktree", "add", str(wt_path), branch_name] if ref_code == 0 else ["git", "worktree", "add", "-b", branch_name, str(wt_path)]
+    cmd = _build_worktree_add_cmd(wt_path, branch_name, ref_code == 0, base_branch)
     code, stdout, stderr = runner(cmd, cwd=norm_repo, timeout=timeout)
     if code != 0:
         return False, "", stderr or stdout or f"git worktree add failed (exit {code})"

@@ -1,8 +1,4 @@
-"""
-Worktree Manager Router for Edge Brigade.
-Routes between Treehouse pool (primary) and native git worktree (cross-OS fallback).
-Ensures zero-touch isolation of primary repository checkout during feature/refactor cycles.
-"""
+"""Worktree Manager Router for Edge Brigade (Treehouse primary, native git fallback)."""
 
 import json
 import os
@@ -11,20 +7,15 @@ import re
 from typing import Optional, Sequence, Tuple
 
 from tools.brigade.worktree_git import (
-    acquire_git_worktree,
-    get_git_pool_status,
-    is_git_worktree_capable,
-    is_native_worktree_path,
-    prune_git_worktrees,
-    return_git_worktree,
+    acquire_git_worktree, get_git_pool_status, is_git_worktree_capable,
+    is_native_worktree_path, prune_git_worktrees, return_git_worktree,
 )
 from tools.common import normalize_target_path, run_command
 
 
 def is_treehouse_installed() -> bool:
     """Checks whether the 'treehouse' CLI is installed and accessible."""
-    code, _, _ = run_command(["treehouse", "--version"])
-    return code == 0
+    return run_command(["treehouse", "--version"])[0] == 0
 
 
 def is_worktree_backend_available(repo_path: Optional[Path] = None) -> bool:
@@ -52,9 +43,11 @@ def _extract_treehouse_path(stdout: str) -> str:
 
 
 def _acquire_treehouse_worktree(
-    norm_repo: Path, branch_name: str, lease_holder: str, timeout: int
+    norm_repo: Path, branch_name: str, lease_holder: str, timeout: int, base_branch: Optional[str] = None
 ) -> Tuple[bool, str, str]:
     cmd = ["treehouse", "get", "--lease", "-b", branch_name, "--lease-holder", lease_holder]
+    if base_branch:
+        cmd.extend(["--base", base_branch])
     code, stdout, stderr = run_command(cmd, cwd=norm_repo, timeout=timeout)
     if code != 0:
         return False, "", f"treehouse get --lease failed (exit {code}): {stderr or stdout}"
@@ -65,102 +58,66 @@ def _acquire_treehouse_worktree(
 
 
 def _fallback_to_git_worktree(
-    norm_repo: Path, branch_name: str, timeout: int, th_msg: str
+    norm_repo: Path, branch_name: str, timeout: int, th_msg: str, base_branch: Optional[str] = None
 ) -> Tuple[bool, str, str]:
-    g_ok, g_wt, g_msg = acquire_git_worktree(norm_repo, branch_name, timeout=timeout)
+    g_ok, g_wt, g_msg = acquire_git_worktree(norm_repo, branch_name, timeout=timeout, base_branch=base_branch)
     if g_ok:
-        suffix = f": {g_msg}" if g_msg else ""
-        return True, g_wt, f"Treehouse unavailable ({th_msg}); fallback to native git worktree{suffix}"
+        return True, g_wt, f"Treehouse unavailable ({th_msg}); fallback to native git worktree{f': {g_msg}' if g_msg else ''}"
     return False, "", f"{th_msg}; native git worktree fallback failed: {g_msg}"
 
 
 def validate_shared_repo_branch_guard(
-    branch_name: str,
-    *,
-    is_shared_repo: bool,
-    node_id: str = "",
-    issue_number: Optional[int] = None,
-    issue_labels: Sequence[str] = (),
-    issue_assignee: str = "",
+    branch_name: str, *, is_shared_repo: bool, node_id: str = "",
+    issue_number: Optional[int] = None, issue_labels: Sequence[str] = (), issue_assignee: str = "",
 ) -> Tuple[bool, str]:
     """Enforce `feat/i<num>-` or `feat/<node_id>-` branch prefix and issue claim on shared repos."""
     if not is_shared_repo:
         return True, ""
-
     if re.match(r"^feat/i\d+-", branch_name):
         claimed = ("status:in-progress" in issue_labels) or bool(issue_assignee.strip())
-        if not claimed:
-            return False, "Shared-repo issue branch requires 'status:in-progress' label or non-empty assignee"
-        return True, ""
-
+        return (True, "") if claimed else (False, "Shared-repo issue branch requires 'status:in-progress' label or non-empty assignee")
     if node_id and branch_name.startswith(f"feat/{node_id}-"):
         return True, ""
-
     return False, f"Shared-repo branch {branch_name!r} must start with 'feat/i<num>-' or 'feat/{node_id}-'"
 
 
 def acquire_worktree(
-    repo_path: Path,
-    branch_name: str,
-    lease_holder: str = "edge-brigade",
-    timeout: int = 60,
-    *,
-    is_shared_repo: bool = False,
-    node_id: str = "",
-    issue_number: Optional[int] = None,
-    issue_labels: Sequence[str] = (),
-    issue_assignee: str = "",
+    repo_path: Path, branch_name: str, lease_holder: str = "edge-brigade", timeout: int = 60, *,
+    is_shared_repo: bool = False, node_id: str = "", issue_number: Optional[int] = None,
+    issue_labels: Sequence[str] = (), issue_assignee: str = "", base_branch: Optional[str] = None,
 ) -> Tuple[bool, str, str]:
     """Acquire an isolated worktree via Treehouse primary or native git worktree fallback."""
     guard_ok, guard_err = validate_shared_repo_branch_guard(
-        branch_name,
-        is_shared_repo=is_shared_repo,
-        node_id=node_id,
-        issue_number=issue_number,
-        issue_labels=issue_labels,
-        issue_assignee=issue_assignee,
+        branch_name, is_shared_repo=is_shared_repo, node_id=node_id,
+        issue_number=issue_number, issue_labels=issue_labels, issue_assignee=issue_assignee,
     )
     if not guard_ok:
         return False, "", guard_err
-
     norm_repo = normalize_target_path(repo_path)
     if not norm_repo.exists():
         return False, "", f"Target repository does not exist: {norm_repo}"
     backend = os.environ.get("EDGE_WORKTREE_BACKEND", "").strip().lower()
     if backend != "git" and is_treehouse_installed():
-        ok, wt_path, th_msg = _acquire_treehouse_worktree(norm_repo, branch_name, lease_holder, timeout)
+        ok, wt_path, th_msg = _acquire_treehouse_worktree(norm_repo, branch_name, lease_holder, timeout, base_branch=base_branch)
         if ok or backend not in ("", "auto"):
             return ok, wt_path, th_msg
-        return _fallback_to_git_worktree(norm_repo, branch_name, timeout, th_msg)
-    return acquire_git_worktree(norm_repo, branch_name, timeout=timeout)
+        return _fallback_to_git_worktree(norm_repo, branch_name, timeout, th_msg, base_branch=base_branch)
+    return acquire_git_worktree(norm_repo, branch_name, timeout=timeout, base_branch=base_branch)
 
 
 def return_worktree(
-    repo_path: Path,
-    worktree_path: str,
-    force: bool = False,
-    timeout: int = 60,
-    base_branch: str = "development",
-    preserve_commits: bool = False,
+    repo_path: Path, worktree_path: str, force: bool = False, timeout: int = 60,
+    base_branch: str = "development", preserve_commits: bool = False,
 ) -> Tuple[bool, str]:
     """Return a leased worktree to its owning backend (native git worktree or Treehouse)."""
     norm_repo = normalize_target_path(repo_path)
     if not norm_repo.exists():
         return False, f"Target repository does not exist: {norm_repo}"
     if is_native_worktree_path(worktree_path):
-        return return_git_worktree(
-            norm_repo,
-            worktree_path,
-            force=force,
-            base_branch=base_branch,
-            preserve_commits=preserve_commits,
-            timeout=timeout,
-        )
+        return return_git_worktree(norm_repo, worktree_path, force=force, base_branch=base_branch, preserve_commits=preserve_commits, timeout=timeout)
     cmd = ["treehouse", "return", *(["--force"] if force else []), worktree_path]
     code, stdout, stderr = run_command(cmd, cwd=norm_repo, timeout=timeout)
-    if code != 0:
-        return False, f"treehouse return failed (exit {code}): {stderr or stdout}"
-    return True, stdout or "Worktree returned to pool."
+    return (True, stdout or "Worktree returned to pool.") if code == 0 else (False, f"treehouse return failed (exit {code}): {stderr or stdout}")
 
 
 def prune_worktrees(repo_path: Path, timeout: int = 30) -> Tuple[bool, str]:

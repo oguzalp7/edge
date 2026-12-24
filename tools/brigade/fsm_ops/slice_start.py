@@ -9,6 +9,7 @@ from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_T
 from tools.brigade.fsm_ops.spec_expected import _extract_spec_expected_files
 from tools.brigade.fsm_ops.spec_files import _is_non_prod_file, _parse_porcelain_paths
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
+from tools.brigade.slice_guards import _check_identity_conflicts, admit_and_claim_slice, release_slice_claim
 from tools.brigade.slice_store import load_shared_stations, normalize_slice_id
 from tools.brigade.stations import StationRegistry
 from tools.brigade.worktree import acquire_worktree, is_treehouse_installed, return_worktree
@@ -29,7 +30,10 @@ class FsmSliceStartMixin:
         if not (auto_lease_worktree and (self.target_repo / ".git").exists() and should_lease_worktree(self.target_repo)):
             return True, "", ""
         ok, wt_path, err = call_facade("acquire_worktree", acquire_worktree)(
-            repo_path=self.target_repo, branch_name=branch_name, lease_holder=f"brigade-{ticket.ticket_id}",
+            repo_path=self.target_repo,
+            branch_name=branch_name,
+            lease_holder=f"brigade-{ticket.ticket_id}",
+            base_branch=self.state.base_branch or None,
         )
         if not ok:
             return False, "", f"Failed to acquire isolated worktree: {err}"
@@ -106,27 +110,40 @@ class FsmSliceStartMixin:
         self.save()
         return "SURGERY"
 
-    def start_slice(
-        self, name: str, track: str = "feature", target_file: str = "", domain: str = "",
-        test_seam_command: str = "npm run test:unit", allow_schema_migration: bool = True,
-        auto_lease_worktree: bool = True, expected_files: Optional[List[str]] = None,
-        spec_path: Optional[str] = None, lavish_path: Optional[str] = None,
-        require_qa: Optional[bool] = None, issue_number: Optional[int] = None,
-        parent_issue: Optional[int] = None, offline: bool = False,
-    ) -> Tuple[bool, Optional[Ticket], str]:
-        """Deterministically initiates a live feature or refactor slice."""
-        if (blocked := self._check_slice_ready()) is not None:
-            return blocked
+    def _early_identity_block(
+        self, clean_name: str, branch_name: str, issue_number: Optional[int]
+    ) -> Optional[Tuple[bool, Optional[Ticket], str]]:
+        from tools.brigade.slice_store import list_active_slices
+
+        early_err = _check_identity_conflicts(list_active_slices(self.target_repo), clean_name, branch_name, issue_number)
+        return (False, None, early_err.reason) if early_err is not None else None
+
+    def _derive_slice_identity(self, name: str, track: str, target_file: str, domain: str) -> Tuple[str, str, str, str]:
         clean_name = normalize_slice_id(name)
         eff_domain = domain or (Path(target_file).stem if target_file else clean_name)
         slug = clean_name.upper() if len(clean_name) <= 18 else f"{clean_name[:11].upper()}-{clean_name[-6:].upper()}"
         ticket_id = f"TICK-{track.upper()[:4]}-{slug}"
         branch_name = f"{'feat' if track == 'feature' else 'refactor'}/{clean_name}"
+        return clean_name, eff_domain, ticket_id, branch_name
+
+    def _finish_admitted_slice(
+        self, name: str, clean_name: str, eff_domain: str, ticket_id: str, branch_name: str,
+        track: str, target_file: str, test_seam_command: str, allow_schema_migration: bool,
+        auto_lease_worktree: bool, expected_files: Optional[List[str]], spec_path: Optional[str],
+        lavish_path: Optional[str], require_qa: Optional[bool], issue_number: Optional[int],
+        parent_issue: Optional[int], offline: bool, allow_overlap: bool,
+    ) -> Tuple[bool, Optional[Ticket], str]:
         recorder = call_facade("FlightRecorder", FlightRecorder)(self.target_repo, ticket_id)
         all_c = self._build_slice_negative_constraints(track, allow_schema_migration, recorder.get_negative_constraints())
         from tools.brigade.tracker_hooks import mark_issue_in_progress, resolve_slice_issue_spec
         eff_spec, eff_issue, eff_parent = resolve_slice_issue_spec(self.target_repo, issue_number=issue_number, parent_issue=parent_issue, spec_path=spec_path, offline=offline)
         eff_exp = list(expected_files or []) or _extract_spec_expected_files(repo_path=self.target_repo, spec_path=eff_spec, clean_name=clean_name)
+        admission = admit_and_claim_slice(
+            self.target_repo, clean_name, branch_name=branch_name, issue_number=eff_issue,
+            expected_files=eff_exp, target_file=target_file, allow_overlap=allow_overlap,
+        )
+        if not admission.allowed:
+            return False, None, admission.reason
         ticket = self._create_slice_ticket(
             ticket_id, track, eff_domain, clean_name, name, target_file, branch_name,
             test_seam_command, allow_schema_migration, eff_exp, eff_spec, lavish_path,
@@ -134,8 +151,31 @@ class FsmSliceStartMixin:
         )
         ok_wt, wt_msg, wt_err = self._lease_slice_worktree(ticket, auto_lease_worktree, branch_name)
         if not ok_wt:
+            release_slice_claim(admission.claim_path)
             return False, None, wt_err
         recorder.set_metadata(track=track, domain=eff_domain, target_file=ticket.target_file, worktree_path=ticket.worktree_path or "", expected_files=ticket.expected_files)
         mark_issue_in_progress(self.target_repo, eff_issue, offline=offline)
         state_label = self._activate_slice_state(ticket, branch_name, track, clean_name)
-        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} --slice {clean_name} (State: {state_label})."
+        warn_suffix = f" {' '.join(admission.warnings)}" if admission.warnings else ""
+        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} --slice {clean_name} (State: {state_label}).{warn_suffix}"
+
+    def start_slice(
+        self, name: str, track: str = "feature", target_file: str = "", domain: str = "",
+        test_seam_command: str = "npm run test:unit", allow_schema_migration: bool = True,
+        auto_lease_worktree: bool = True, expected_files: Optional[List[str]] = None,
+        spec_path: Optional[str] = None, lavish_path: Optional[str] = None,
+        require_qa: Optional[bool] = None, issue_number: Optional[int] = None,
+        parent_issue: Optional[int] = None, offline: bool = False,
+        allow_overlap: bool = False,
+    ) -> Tuple[bool, Optional[Ticket], str]:
+        """Deterministically initiates a live feature or refactor slice."""
+        if (blocked := self._check_slice_ready()) is not None:
+            return blocked
+        clean_name, eff_domain, ticket_id, branch_name = self._derive_slice_identity(name, track, target_file, domain)
+        if (dup := self._early_identity_block(clean_name, branch_name, issue_number)) is not None:
+            return dup
+        return self._finish_admitted_slice(
+            name, clean_name, eff_domain, ticket_id, branch_name, track, target_file,
+            test_seam_command, allow_schema_migration, auto_lease_worktree, expected_files,
+            spec_path, lavish_path, require_qa, issue_number, parent_issue, offline, allow_overlap,
+        )

@@ -42,10 +42,13 @@ def cmd_start_slice(args: argparse.Namespace) -> int:
         lavish_path=getattr(args, "lavish", None), require_qa=getattr(args, "require_qa", None),
         issue_number=getattr(args, "issue", None), parent_issue=getattr(args, "parent_issue", None),
         offline=bool(getattr(args, "offline", False)),
+        allow_overlap=bool(getattr(args, "allow_overlap", False)),
     )
     if not ok:
         print(f"❌ {msg}")
         return 1
+    if "WARNING:" in msg:
+        print(f"⚠️ {msg}")
     _print_start_slice_banner(fsm, ticket)
     return 0
 

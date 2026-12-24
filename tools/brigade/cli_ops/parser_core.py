@@ -133,6 +133,7 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_start.add_argument("--issue", type=int, default=None, help="Linked child/ticket tracker issue number")
     p_start.add_argument("--parent-issue", type=int, default=None, help="Linked parent Frontier/Spec tracker issue number")
     p_start.add_argument("--offline", action="store_true", help="Use local tracker backend")
+    p_start.add_argument("--allow-overlap", action="store_true", default=False, help="Allow overlapping expected_files with active slices")
 
     p_prompt = subparsers.add_parser("prompt", help="Compose and print 2-layer prompt for a station")
     p_prompt.add_argument("repo", help="Path to target repository")

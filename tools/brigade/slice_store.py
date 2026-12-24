@@ -490,4 +490,6 @@ def finalize_slice_record(
 
     locked_update_brigade_json(repo_root, _append_history)
     slice_state_path(repo_root, slice_id).unlink(missing_ok=True)
-    slice_checkpoint_path(repo_root, slice_id).unlink(missing_ok=True)
+    cp_path = slice_checkpoint_path(repo_root, slice_id)
+    cp_path.unlink(missing_ok=True)
+    cp_path.with_suffix(".json.bak").unlink(missing_ok=True)
