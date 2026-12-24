@@ -13,7 +13,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from tools.brigade.tunnel import resolve_cloudflared_binary
 from tools.common.env import detect_os_mode
@@ -34,6 +34,19 @@ PROBE_BINARIES: Tuple[str, ...] = (
     "cloudflared",
     "wsl",
 )
+
+
+def _decode_output(raw: Union[bytes, bytearray, str, None]) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw.replace("\ufeff", "").replace("\x00", "")
+    data = bytes(raw)
+    if not data:
+        return ""
+    if data.startswith(b"\xff\xfe") or b"\x00" in data:
+        return data.decode("utf-16-le", errors="replace").lstrip("\ufeff").replace("\x00", "")
+    return data.decode("utf-8", errors="replace")
 
 
 def _extract_version_line(stdout: str, stderr: str) -> str:
@@ -69,21 +82,32 @@ def _fallback_sys_python() -> ToolProbeResult:
     return ToolProbeResult(name="python", available=False)
 
 
-def _run_version_probe(name: str, resolved: str, timeout: int) -> ToolProbeResult:
+def _has_wsl_distro(resolved: str, timeout: int = 3) -> bool:
     try:
         proc = subprocess.run(
-            [resolved, "--version"],
+            [resolved, "--list", "--quiet"],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=timeout,
         )
+    except Exception:
+        return False
+    if proc.returncode != 0:
+        return False
+    stdout = _decode_output(proc.stdout)
+    return any(line.strip() for line in stdout.splitlines())
+
+
+def _run_version_probe(name: str, resolved: str, timeout: int) -> ToolProbeResult:
+    try:
+        run_kwargs: Dict[str, Any] = {"capture_output": True, "timeout": timeout}
+        if name != "wsl":
+            run_kwargs.update({"text": True, "encoding": "utf-8", "errors": "replace"})
+        proc = subprocess.run([resolved, "--version"], **run_kwargs)
         if name == "python" and proc.returncode != 0:
             fallback = _fallback_sys_python()
             if fallback.available:
                 return fallback
-        version = _extract_version_line(proc.stdout, proc.stderr)
+        version = _extract_version_line(_decode_output(proc.stdout), _decode_output(proc.stderr))
         return ToolProbeResult(name=name, available=True, path=resolved, version=version)
     except subprocess.TimeoutExpired:
         return ToolProbeResult(name=name, available=True, path=resolved, error="timeout")
@@ -96,7 +120,11 @@ def probe_binary(name: str, timeout: int = 3) -> ToolProbeResult:
     resolved = _resolve_binary_path(name)
     if not resolved:
         return _fallback_sys_python() if name == "python" else ToolProbeResult(name=name, available=False)
-    return _run_version_probe(name, resolved, timeout)
+    result = _run_version_probe(name, resolved, timeout)
+    if name == "wsl" and result.available and not result.error and detect_os_mode() == "windows":
+        if not _has_wsl_distro(resolved, timeout):
+            result.error = "no_distro"
+    return result
 
 
 def probe_all_tools(names: Iterable[str] = PROBE_BINARIES) -> Dict[str, ToolProbeResult]:
@@ -231,6 +259,15 @@ def _browser_capability(probes: Dict[str, ToolProbeResult]) -> Tuple[str, str]:
     return "passive", "Built-in browser subagent / chrome-devtools-mcp fallback"
 
 
+def _wsl_capability(probes: Dict[str, ToolProbeResult]) -> Tuple[str, str]:
+    wsl_probe = probes.get("wsl")
+    if not wsl_probe or not wsl_probe.available:
+        return "passive", "Optional Windows-to-WSL2 path/command bridge"
+    if wsl_probe.error == "no_distro":
+        return "passive", "WSL binary present, but no Linux distro is installed"
+    return "native", "Optional Windows-to-WSL2 path/command bridge"
+
+
 def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[CapabilityEntry], str]:
     """Compute Edge capability statuses and recommended install profile."""
     py_ok = _has(probes, "python")
@@ -238,6 +275,7 @@ def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[Ca
     wt_status, wt_detail = _worktree_capability(probes)
     vis_status, vis_detail = _visual_capability(probes)
     br_status, br_detail = _browser_capability(probes)
+    wsl_status, wsl_detail = _wsl_capability(probes)
     specs = (
         ("core_hooks", "native" if (py_ok and git_ok) else "unavailable", "Session-gated lifecycle hooks and git operations", ["python", "git"]),
         ("github_tracker", _status_for_tools(probes, ("gh-axi", "gh")), "GitHub Issues SSOT (falls back to local .edge/issues/)", ["gh-axi", "gh"]),
@@ -246,7 +284,7 @@ def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[Ca
         ("browser_qa", br_status, br_detail, ["chrome-devtools-axi", "chrome-dev-tools-axi"]),
         ("python_tooling", _status_for_tools(probes, ("uv",)), "Ephemeral Python runner via uv", ["uv"]),
         ("node_runtime", _status_for_tools(probes, ("node",)), "Node.js tooling support", ["node"]),
-        ("wsl_bridge", _status_for_tools(probes, ("wsl",)), "Optional Windows-to-WSL2 path/command bridge", ["wsl"]),
+        ("wsl_bridge", wsl_status, wsl_detail, ["wsl"]),
     )
     if "cloudflared" in probes:
         specs = (
