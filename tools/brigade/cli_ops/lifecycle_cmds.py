@@ -3,7 +3,7 @@
 import argparse
 from typing import Any, Dict
 
-from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.models import CycleState
 from tools.common import normalize_target_path
 
@@ -24,8 +24,9 @@ def _print_handoff_banner(handoff: Dict[str, Any]) -> None:
 
 def cmd_advance(args: argparse.Namespace) -> int:
     """Execute transition guards and advance FSM state."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     prev = fsm.state.current_state
     success, next_state, message = fsm.advance(force=args.force)
     if success:
@@ -38,8 +39,9 @@ def cmd_advance(args: argparse.Namespace) -> int:
 
 def cmd_abort(args: argparse.Namespace) -> int:
     """Abort current cycle and reset state to IDLE."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     constraint = getattr(args, "constraint", None)
     fsm.abort(reason=args.reason, force=getattr(args, "force", True), negative_constraint=constraint)
     print("🛑 Cycle aborted. Worktree returned to Treehouse pool, state reset to IDLE.")
@@ -51,26 +53,29 @@ def cmd_abort(args: argparse.Namespace) -> int:
 
 def cmd_escalate(args: argparse.Namespace) -> int:
     """Escalate active ticket to captain and pause execution."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     if not fsm.state.active_ticket:
         print("⚠️ No active ticket to escalate. Brigade is currently IDLE.")
         return 1
     checkpoint = fsm.escalate(reason=args.reason)
     ticket = fsm.state.active_ticket
+    slice_flag = f" --slice {fsm.slice_id}" if getattr(fsm, "slice_id", None) else ""
     print("\n=======================================================\n🚨  EDGE BRIGADE — TICKET ESCALATED TO CAPTAIN\n=======================================================")
     print(f"Ticket ID:     {ticket.ticket_id}\nState Frozen:  [{checkpoint.fsm_state}]")
     print(f"Worktree:      {ticket.worktree_path or 'Primary'}\nReason:        {args.reason}")
     print("\nExecution is safely PAUSED. Worktree and uncommitted changes are preserved.")
-    print(f'To resolve and release the ticket after decision, run:\n   python tools/brigade/cli.py release {args.repo} --decision "<captain_decision>"')
+    print(f'To resolve and release the ticket after decision, run:\n   python tools/brigade/cli.py release {args.repo}{slice_flag} --decision "<captain_decision>"')
     print("=======================================================\n")
     return 0
 
 
 def cmd_release(args: argparse.Namespace) -> int:
     """Release paused escalation with binding captain decision."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     if fsm.state.current_state != CycleState.PAUSED:
         print(f"⚠️ Brigade is not paused (Current state: [{fsm.state.current_state.value}]).")
         return 1
@@ -88,23 +93,26 @@ def cmd_release(args: argparse.Namespace) -> int:
 
 def cmd_pause(args: argparse.Namespace) -> int:
     """Pause brigade execution and write durable checkpoint."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     cp = fsm.pause(reason=args.reason)
+    slice_flag = f" --slice {fsm.slice_id}" if getattr(fsm, "slice_id", None) else ""
     print("\n=======================================================\n⏸️  EDGE BRIGADE — EXECUTION PAUSED SAFELY\n=======================================================")
     print(f"Repository:       {fsm.target_repo}\nPrior State:      [{cp.fsm_state}]\nReason:           {cp.reason}")
     print(f"Active Ticket:    {cp.active_ticket.ticket_id if cp.active_ticket else 'None'}\nActive Branch:    {cp.active_branch or 'None'}")
     print(f"WIP Commit SHA:   {cp.wip_commit_sha or 'None'}\nUncommitted Work: {'Committed as WIP' if cp.has_uncommitted_work else 'Clean'}")
     print(f"Checkpoint File:  {fsm.checkpoint_file}\n\nNext Action:      {cp.next_action}")
-    print(f"\nTo resume in a new/clean session, run:\n   python tools/brigade/cli.py resume {args.repo}")
+    print(f"\nTo resume in a new/clean session, run:\n   python tools/brigade/cli.py resume {args.repo}{slice_flag}")
     print("=======================================================\n")
     return 0
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
     """Resume brigade execution from durable checkpoint."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     success, cp, message = fsm.resume()
     if not success:
         print(f"⚠️ {message}")

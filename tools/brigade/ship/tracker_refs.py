@@ -91,6 +91,49 @@ def _extract_issues_from_brigade_data(
     return deduped, parent, b_offline
 
 
+def _collect_slice_issue_refs(
+    root: Path,
+    issues: List[int],
+    parent: Optional[int],
+    b_offline: bool,
+) -> Tuple[Optional[int], bool]:
+    from tools.brigade.slice_store import list_active_slices
+
+    for rec in list_active_slices(root):
+        ticket = rec.get("active_ticket")
+        if not isinstance(ticket, dict):
+            continue
+        if ticket.get("issue_number") is not None:
+            issues.append(int(ticket["issue_number"]))
+        if parent is None and ticket.get("parent_issue") is not None:
+            parent = int(ticket["parent_issue"])
+        if not ticket.get("tracker_offline", True):
+            b_offline = False
+        elif not issues:
+            b_offline = bool(ticket.get("tracker_offline", False))
+    return parent, b_offline
+
+
+def _extract_root_issue_refs(root: Path, base_ts: int) -> Tuple[List[int], Optional[int], bool]:
+    cfg = root / ".edge" / "brigade.json"
+    issues: List[int] = []
+    parent: Optional[int] = None
+    b_offline = False
+    if cfg.is_file():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            hist_issues, hist_parent, hist_offline = _extract_issues_from_brigade_data(data, base_ts)
+            issues.extend(hist_issues)
+            parent = hist_parent
+            b_offline = hist_offline
+    parent, b_offline = _collect_slice_issue_refs(root, issues, parent, b_offline)
+    deduped = [n for n in dict.fromkeys(issues) if n != parent]
+    return deduped, parent, b_offline
+
+
 def read_brigade_issue_refs(
     repo_path: Path, base_ref: Optional[str] = None
 ) -> Tuple[List[int], Optional[int], bool]:
@@ -101,15 +144,7 @@ def read_brigade_issue_refs(
         roots.append(repo_path)
     base_ts = _base_commit_ts(repo_path, base_ref)
     for root in roots:
-        cfg = root / ".edge" / "brigade.json"
-        if not cfg.is_file():
-            continue
-        try:
-            data = json.loads(cfg.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if isinstance(data, dict):
-            deduped, parent, b_offline = _extract_issues_from_brigade_data(data, base_ts)
-            if deduped or parent is not None:
-                return deduped, parent, b_offline
+        deduped, parent, b_offline = _extract_root_issue_refs(root, base_ts)
+        if deduped or parent is not None:
+            return deduped, parent, b_offline
     return [], None, False

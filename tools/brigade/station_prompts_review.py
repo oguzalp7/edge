@@ -5,12 +5,13 @@ from typing import List, Optional
 
 from tools.brigade.models import ReviewFinding, Ticket
 from tools.brigade.navigation import resolve_migration_paths
+from tools.brigade.slice_store import derive_slice_id
 from tools.brigade.station_dispatch import _resolve_stage_target, _resolve_target_label
 from tools.brigade.station_qa_params import _resolve_qa_slug
 from tools.brigade.station_rubric import _with_navigation_context, load_station_rubric
 
 
-def _examiner_axes_section(schema_glob: str, migration_glob: str, slug: str) -> str:
+def _examiner_axes_section(schema_glob: str, migration_glob: str, slug: str, slice_flag: str = "") -> str:
     return f"""3-AXIS EVIDENCE-FIRST REVIEW DIRECTIVES:
 Axis 1 (Standards & Fowler Smells -- `--axis standards`):
 1. Verify if the diff complies with `coding_standards.md` (explicit types, transaction safety, error boundaries, zero raw leaks).
@@ -24,14 +25,14 @@ Axis 2 (Architectural & Spec Boundaries -- `--axis spec`):
 Axis 3 (Multimodal Behavioral & Evidence Review -- `--axis evidence`):
 1. Inspect `gate.py` verification status, `.edge/qa/visual/{slug}-diff.png` & baseline/refactored images (if `track == "ui"`), and `.edge/qa/proofs/{slug}.json` + referenced screenshots + `db_crosscheck` (if QA ran).
 2. Verify implemented behavior and visual/DOM/DB evidence actually satisfy `.edge/specs/` and `.lavish/` contracts without stubs or superficial workarounds.
-3. Record behavioral/evidence gaps via `brigade add-finding <repo> --axis evidence ...`.
+3. Record behavioral/evidence gaps via `brigade add-finding <repo>{slice_flag} --axis evidence ...`.
 
 MANDATORY SEAL & REPORT DISCIPLINE:
 Keep findings concise (under 350 words). Categorize findings by severity (CRITICAL, WARNING, ADVISORY).
 Before running `brigade advance`, you MUST seal your verdict via:
-`brigade seal-review <repo> --verdict PASS|FAIL --summary "<concise summary>" --evidence-reviewed "<paths>"`
+`brigade seal-review <repo>{slice_flag} --verdict PASS|FAIL --summary "<concise summary>" --evidence-reviewed "<paths>"`
 If clean, state: 'EXAMINER REVIEW: PASS' and seal `--verdict PASS`.
-Then run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (`@coder`/`@surgeon` on `POLISH`, `@coordinator` on `STAGING`)."""
+Then run `brigade advance <repo>{slice_flag}` and execute the printed `SWARM_RELAY` `post_message` directive (`@coder`/`@surgeon` on `POLISH`, `@coordinator` on `STAGING`)."""
 
 
 def build_examiner_prompt(ticket: Ticket, base_branch: str, repo_path: Optional[Path] = None) -> str:
@@ -41,7 +42,8 @@ def build_examiner_prompt(ticket: Ticket, base_branch: str, repo_path: Optional[
     schema_glob, migration_glob = resolve_migration_paths(repo_path)
     expected_line = f"\n- Expected Files: {', '.join(ticket.expected_files)}" if getattr(ticket, "expected_files", None) else ""
     slug = _resolve_qa_slug("qa_scenario", ticket)
-    axes_block = _examiner_axes_section(schema_glob, migration_glob, slug)
+    slice_flag = f" --slice {derive_slice_id(ticket)}"
+    axes_block = _examiner_axes_section(schema_glob, migration_glob, slug, slice_flag=slice_flag)
     prompt = f"""You are the EXAMINER station worker in Edge Brigade.
 
 DIFF INSPECTION:
@@ -71,6 +73,7 @@ TICKET CONTEXT:
 def build_polish_prompt(ticket: Ticket, findings: List[ReviewFinding], repo_path: Optional[Path] = None) -> str:
     """Constructs remediation instructions for the SURGEON station."""
     rubric = load_station_rubric("surgeon", repo_path=repo_path)
+    slice_flag = f" --slice {derive_slice_id(ticket)}"
     findings_text = "\n".join([
         f"- [{f.axis.upper()}] ({f.severity}) {f.file_path}:{f.line_number or 'N/A'}: {f.description}\n  Suggested Fix: {f.suggested_fix}"
         for f in findings
@@ -90,7 +93,7 @@ INSTRUCTIONS:
 2. Run `{ticket.test_seam_command}` to verify hermetic cleanliness.
 3. Commit the changes:
    `git commit -am "refactor({ticket.domain}): polish review findings ({ticket.ticket_id})"`
-4. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station).
+4. Output & Swarm Relay: Run `brigade advance <repo>{slice_flag}` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station).
 
 ---
 

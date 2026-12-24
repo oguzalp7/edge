@@ -9,6 +9,8 @@ from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_T
 from tools.brigade.fsm_ops.spec_expected import _extract_spec_expected_files
 from tools.brigade.fsm_ops.spec_files import _is_non_prod_file, _parse_porcelain_paths
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
+from tools.brigade.slice_store import load_shared_stations, normalize_slice_id
+from tools.brigade.stations import StationRegistry
 from tools.brigade.worktree import acquire_worktree, is_treehouse_installed, return_worktree
 
 
@@ -36,10 +38,9 @@ class FsmSliceStartMixin:
         return True, f" Worktree leased at {wt_path}.", ""
 
     def _check_slice_ready(self) -> Optional[Tuple[bool, Optional[Ticket], str]]:
-        if self.state.active_ticket and self.state.current_state != CycleState.IDLE:
-            if self.state.current_state == CycleState.PAUSED:
-                self.state.active_ticket = self.state.active_branch = self.state.active_worktree = None
-                return None
+        if self.slice_id is None:
+            return None
+        if self.state.active_ticket and self.state.current_state not in (CycleState.IDLE, CycleState.PAUSED):
             return False, self.state.active_ticket, f"Cannot start slice: Active ticket {self.state.active_ticket.ticket_id} is currently in progress (State: {self.state.current_state.value}). Finish or abort it first."
         return None
 
@@ -76,10 +77,29 @@ class FsmSliceStartMixin:
             base_c.append(f"MigrationGate Invariant: NEVER touch `{schema_glob}` or `{mig_glob}` migrations.")
         return base_c + [c for c in prior_constraints if c not in base_c]
 
-    def _activate_slice_state(self, ticket: Ticket, branch_name: str, track: str) -> str:
-        self.state.active_ticket, self.state.active_branch = ticket, branch_name
+    def _activate_slice_state(self, ticket: Ticket, branch_name: str, track: str, slice_id: str) -> str:
+        preserve_legacy_cp = (
+            self.slice_id is None
+            and self.state.current_state == CycleState.PAUSED
+            and self.checkpoint_file.is_file()
+        )
+        legacy_cp = self.checkpoint_file
+        shared_stations = load_shared_stations(self.target_repo)
+        base_branch = self.state.base_branch or "development"
+        self.state = BrigadeState(
+            repo_path=str(self.target_repo),
+            base_branch=base_branch,
+            current_state=CycleState.IDLE,
+            active_ticket=ticket,
+            active_branch=branch_name,
+            active_worktree=ticket.worktree_path,
+            stations=dict(shared_stations or self.state.stations),
+        )
+        self.registry = StationRegistry(self.state)
+        self._bind_slice(slice_id)
+        if preserve_legacy_cp:
+            self.checkpoint_file = legacy_cp
         if track == "feature":
-            self.state.current_state = CycleState.RED_TEST
             self._transition(CycleState.RED_TEST, "Initialized feature slice in RED_TEST state")
             return "RED_TEST"
         self.state.current_state = CycleState.SURGERY
@@ -97,7 +117,7 @@ class FsmSliceStartMixin:
         """Deterministically initiates a live feature or refactor slice."""
         if (blocked := self._check_slice_ready()) is not None:
             return blocked
-        clean_name = re.sub(r"[^a-zA-Z0-9_-]", "-", name).lower().strip("-")
+        clean_name = normalize_slice_id(name)
         eff_domain = domain or (Path(target_file).stem if target_file else clean_name)
         slug = clean_name.upper() if len(clean_name) <= 18 else f"{clean_name[:11].upper()}-{clean_name[-6:].upper()}"
         ticket_id = f"TICK-{track.upper()[:4]}-{slug}"
@@ -117,5 +137,5 @@ class FsmSliceStartMixin:
             return False, None, wt_err
         recorder.set_metadata(track=track, domain=eff_domain, target_file=ticket.target_file, worktree_path=ticket.worktree_path or "", expected_files=ticket.expected_files)
         mark_issue_in_progress(self.target_repo, eff_issue, offline=offline)
-        state_label = self._activate_slice_state(ticket, branch_name, track)
-        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} (State: {state_label})."
+        state_label = self._activate_slice_state(ticket, branch_name, track, clean_name)
+        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} --slice {clean_name} (State: {state_label})."

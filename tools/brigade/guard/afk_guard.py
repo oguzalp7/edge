@@ -81,6 +81,8 @@ def apply_afk_guard(payload: Dict[str, Any], afk_mode: str) -> Optional[Dict[str
     if tool_name not in _MUTATION_TOOLS:
         return None
     target_file = get_target_file(args)
-    if any(p in target_file for p in (".edge/brigade.json", ".edge/checkpoint.json", "edge_active_stations.json")):
-        return {"decision": "deny", "reason": "❌ [EDGE AFK STATE GUARD]: Autonomous overnight sessions cannot mutate human-in-the-loop coordination state (.edge/brigade.json, .edge/checkpoint.json, edge_active_stations.json)."}
+    norm_target = target_file.replace("\\", "/")
+    protected = (".edge/brigade.json", ".edge/checkpoint.json", ".edge/slices/", ".edge/locks/", "edge_active_stations.json")
+    if any(p in norm_target for p in protected):
+        return {"decision": "deny", "reason": "❌ [EDGE AFK STATE GUARD]: Autonomous overnight sessions cannot mutate human-in-the-loop coordination state (.edge/brigade.json, .edge/checkpoint.json, .edge/slices/, .edge/locks/, edge_active_stations.json)."}
     return _check_strict_afk_target(target_file) if afk_mode == "strict" else None

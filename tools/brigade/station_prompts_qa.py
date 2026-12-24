@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import List, Optional
 
 from tools.brigade.models import Ticket
+from tools.brigade.slice_store import derive_slice_id
 from tools.brigade.station_qa_params import _build_qa_assertions, _build_qa_lavish_section, _resolve_qa_prompt_params
 from tools.brigade.station_rubric import load_station_rubric
 
 
-def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[str]) -> str:
+def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[str], slice_flag: str = "") -> str:
     return f"""EXECUTION PROTOCOL: 4-STEP BEHAVIORAL PROOF CHAIN:
 1. Step 1: Reference Ingestion & Stage Preparation:
    - If an approved Lavish prototype exists ({eff_lavish or "none"}), copy it to:
@@ -33,8 +34,8 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
      `brigade qa-inspect "<query>" . --issue "<desc>" --category <category> --frontier`
    - Write `.edge/qa/proofs/{eff_slug}.json` adhering to ProofVerifier schema:
      `visited_urls`, `user_actions_executed`, `persistence_verified: true`, `console_clean: true`, `screenshot_paths`, `host_facts_verified: true`, `db_crosscheck: {{...}}`.
-   - Run `brigade advance .` (or `brigade advance <repo>`) to transition to `REVIEW`, then execute the printed `SWARM_RELAY` `post_message(text="@coordinator ...")` directive so Coordinator spawns a fresh Goldfish `EXAMINER`.
-   - If critical bugs exist, record a CRITICAL review finding (`--axis qa`), run `brigade advance <repo>`, and execute the printed `SWARM_RELAY` `post_message` directive to route to `POLISH`."""
+   - Run `brigade advance .{slice_flag}` (or `brigade advance <repo>{slice_flag}`) to transition to `REVIEW`, then execute the printed `SWARM_RELAY` `post_message(text="@coordinator ...")` directive so Coordinator spawns a fresh Goldfish `EXAMINER`.
+   - If critical bugs exist, record a CRITICAL review finding (`--axis qa`), run `brigade advance <repo>{slice_flag}`, and execute the printed `SWARM_RELAY` `post_message` directive to route to `POLISH`."""
 
 
 def build_qa_prompt(
@@ -52,7 +53,8 @@ def build_qa_prompt(
     eff_scenario, eff_lavish, eff_slug = _resolve_qa_prompt_params(user_scenario_en, ticket, lavish_path, scenario_slug)
     lavish_section = _build_qa_lavish_section(eff_lavish)
     assertions_str = _build_qa_assertions(assertions, eff_lavish)
-    protocol_section = _qa_protocol_section(target_route, eff_slug, eff_lavish)
+    slice_flag = f" --slice {derive_slice_id(ticket)}" if ticket else ""
+    protocol_section = _qa_protocol_section(target_route, eff_slug, eff_lavish, slice_flag=slice_flag)
     return f"""You are the QA_ENGINEER (Sommelier) station worker in Edge Brigade.
 
 MISSION:

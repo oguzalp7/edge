@@ -108,12 +108,9 @@ class FsmShipFinishMixin:
             print(f"[WARN] {t_msg}")
             msg = f"{msg} (Warning: {t_msg})"
 
-        self.state.active_ticket = None
-        self.state.active_branch = None
-        self.state.active_worktree = None
-        self.state.review_findings = []
-        self.state.examiner_receipt = None
-        self.state.blocked_reason = None
-        self._transition(CycleState.IDLE, f"Slice {ticket.ticket_id} finished and merged cleanly.")
+        self._finalize_active_slice(
+            f"Slice {ticket.ticket_id} finished and merged cleanly.",
+            outcome="FINISHED",
+        )
 
         return True, msg

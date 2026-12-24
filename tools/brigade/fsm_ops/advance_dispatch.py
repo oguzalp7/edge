@@ -106,10 +106,5 @@ class FsmAdvanceDispatchMixin:
 
     def _advance_from_completed(self) -> Tuple[bool, CycleState, str]:
         self._seal_findings_to_recorder()
-        self._transition(CycleState.IDLE, "Cycle completed. Reset to IDLE.")
-        self.state.active_ticket = None
-        self.state.active_branch = None
-        self.state.review_findings = []
-        self.state.examiner_receipt = None
-        self.save()
+        self._finalize_active_slice("Cycle completed. Reset to IDLE.", outcome="COMPLETED")
         return True, self.state.current_state, "Reset to IDLE for next ticket."

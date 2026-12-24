@@ -113,13 +113,7 @@ class FsmTransitionsMixin:
         if ticket:
             self._record_abort_and_release_worktree(ticket, reason, force, negative_constraint)
 
-        self.state.active_ticket = None
-        self.state.active_branch = None
-        self.state.active_worktree = None
-        self.state.review_findings = []
-        self.state.examiner_receipt = None
-        self.state.blocked_reason = None
-        self._transition(CycleState.IDLE, f"Aborted: {reason}")
+        self._finalize_active_slice(f"Aborted: {reason}", outcome="ABORTED")
 
     def escalate(self, reason: str) -> Checkpoint:
         """

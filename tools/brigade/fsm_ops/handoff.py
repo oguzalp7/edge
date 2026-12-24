@@ -26,7 +26,8 @@ class FsmHandoffMixin:
         station_name = station.name if station else (target_role_str.title() if target_role_str == "orchestrator" else "Unknown")
 
         state_val = state.value if isinstance(state, CycleState) else str(state)
-        instruction = self._resolve_handoff_instruction(state, ticket, state_val)
+        slice_id = getattr(self, "slice_id", None)
+        instruction = self._resolve_handoff_instruction(state, ticket, state_val, slice_id=slice_id)
         swarm_mention = self._resolve_swarm_mention(state, track)
         swarm_action = f"post_message(text={json.dumps(f'{swarm_mention} {instruction}')})"
 
@@ -80,17 +81,26 @@ class FsmHandoffMixin:
         return mention_map.get(state, "@coordinator")
 
     @staticmethod
-    def _resolve_handoff_instruction(state: Any, ticket: Any, state_val: str) -> str:
+    def _resolve_handoff_instruction(
+        state: Any,
+        ticket: Any,
+        state_val: str,
+        slice_id: Optional[str] = None,
+    ) -> str:
         tid = ticket.ticket_id if ticket else "SLICE"
+        slice_flag = f" --slice {slice_id}" if slice_id else ""
         instructions = {
-            CycleState.RED_TEST: "Establish Feathers seams and failing RED tests in the isolated worktree.",
-            CycleState.SURGERY: "Implement clean code in the isolated worktree to turn red tests green. Follow contracts strictly.",
-            CycleState.VERIFY: "Run characterization tests and compiler verification in worktree, then advance to GATE.",
-            CycleState.GATE: "Run tools/gate.py (and diff_image.py on ui track) and advance to QA or REVIEW.",
-            CycleState.QA: "Execute browser E2E verification, synthesize ProofVerifier receipt, and advance to REVIEW (EXAMINER).",
-            CycleState.REVIEW: "Coordinator: spawn fresh Goldfish EXAMINER (fork=\"spec_writer\") to conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review' before advancing to STAGING.",
-            CycleState.POLISH: "Remediate review findings in the isolated worktree and verify compiler clean before re-entering GATE.",
-            CycleState.STAGING: f"[READY_FOR_STAGING] Ticket {tid} passed all verification gates. Fast-forward merge ready.",
+            CycleState.RED_TEST: f"Establish Feathers seams and failing RED tests in the isolated worktree, then run 'brigade advance <repo>{slice_flag}'.",
+            CycleState.SURGERY: f"Implement clean code in the isolated worktree to turn red tests green. Follow contracts strictly, then run 'brigade advance <repo>{slice_flag}'.",
+            CycleState.VERIFY: f"Run characterization tests and compiler verification in worktree, then run 'brigade advance <repo>{slice_flag}' to enter GATE.",
+            CycleState.GATE: f"Run tools/gate.py (and diff_image.py on ui track) and run 'brigade advance <repo>{slice_flag}' to enter QA or REVIEW.",
+            CycleState.QA: f"Execute browser E2E verification, synthesize ProofVerifier receipt, and run 'brigade advance <repo>{slice_flag}' to enter REVIEW (EXAMINER).",
+            CycleState.REVIEW: f"Coordinator: spawn fresh Goldfish EXAMINER (fork=\"spec_writer\") to conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review <repo>{slice_flag}' before running 'brigade advance <repo>{slice_flag}'.",
+            CycleState.POLISH: f"Remediate review findings in the isolated worktree and verify compiler clean before running 'brigade advance <repo>{slice_flag}'.",
+            CycleState.STAGING: f"[READY_FOR_STAGING] Ticket {tid} passed all verification gates. Run 'brigade finish-slice <repo>{slice_flag}'.",
             CycleState.BLOCKED: f"[ESCALATION] Ticket {tid} blocked at state {state_val}. Captain intervention required.",
         }
-        return instructions.get(state, f"State transitioned to {state_val}. Proceed with station duties.")
+        base = instructions.get(state, f"State transitioned to {state_val}. Proceed with station duties.")
+        if slice_flag and slice_flag not in base:
+            return f"{base} (slice:{slice_flag})"
+        return base

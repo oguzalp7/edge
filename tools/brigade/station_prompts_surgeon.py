@@ -5,11 +5,13 @@ from typing import Optional
 
 from tools.brigade.models import Ticket
 from tools.brigade.navigation import resolve_migration_paths
+from tools.brigade.slice_store import derive_slice_id
 from tools.brigade.station_dispatch import _resolve_stage_target, _resolve_target_label
 from tools.brigade.station_rubric import _with_navigation_context, load_station_rubric
 
 
 def _surgeon_track_details(ticket: Ticket, base_branch: str, target_label: str, stage_target: str, repo_path: Optional[Path]) -> tuple[str, str]:
+    slice_flag = f" --slice {derive_slice_id(ticket)}"
     if getattr(ticket, "track", "core") == "ui":
         neg = "\n".join([f"- {c}" for c in ticket.negative_constraints]) or (
             "- MigrationGate Invariant: NEVER touch database schema or migration files.\n"
@@ -26,7 +28,7 @@ def _surgeon_track_details(ticket: Ticket, base_branch: str, target_label: str, 
 6. Gate Verification: Run `python tools/gate.py . --track ui --base {base_branch}`.
 7. Commit: Stage modified files and commit with message:
    `refactor(ui): {ticket.description.lower()} ({ticket.ticket_id})`
-8. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
+8. Output & Swarm Relay: Run `brigade advance <repo>{slice_flag}` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
         return neg, proto
     schema_glob, migration_glob = resolve_migration_paths(repo_path)
     neg = "\n".join([f"- {c}" for c in ticket.negative_constraints]) or (
@@ -43,7 +45,7 @@ def _surgeon_track_details(ticket: Ticket, base_branch: str, target_label: str, 
 5. Gate Verification: Run `python tools/gate.py . --track core --base {base_branch}`.
 6. Commit: Stage modified files (`git add {stage_target} src/lib/{ticket.domain}/repository.ts`) and commit with message:
    `refactor({ticket.domain}): {ticket.description.lower()} ({ticket.ticket_id})`
-7. Output & Swarm Relay: Run `brigade advance <repo>` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
+7. Output & Swarm Relay: Run `brigade advance <repo>{slice_flag}` and execute the printed `SWARM_RELAY` `post_message` directive (never guess the next station)."""
     return neg, proto
 
 

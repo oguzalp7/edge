@@ -38,16 +38,28 @@ def _normalize_match_path(raw: Optional[str]) -> str:
     return re.sub(r"^/private(?=/(?:tmp|var|etc)(?:/|$))", "", norm)
 
 
+def _append_aliases_from_dict(data: Dict[str, Any], aliases: List[str]) -> None:
+    ticket = data.get("active_ticket")
+    wt_ticket = ticket.get("worktree_path") if isinstance(ticket, dict) else None
+    candidates = (data.get("active_worktree"), data.get("worktree_path"), wt_ticket)
+    for norm in (_normalize_match_path(r) for r in candidates):
+        if norm and norm not in aliases:
+            aliases.append(norm)
+
+
 def _collect_worktree_aliases(project_path: Path) -> List[str]:
-    """Collects active worktree aliases from .edge/brigade.json and .edge/checkpoint.json."""
+    """Collects active worktree aliases from brigade, checkpoint, and .edge/slices/*.json files."""
     aliases: List[str] = []
     for rel in (".edge/brigade.json", ".edge/checkpoint.json"):
-        data = _read_json_safe(project_path / rel) or {}
-        ticket = data.get("active_ticket")
-        wt_ticket = ticket.get("worktree_path") if isinstance(ticket, dict) else None
-        for norm in (_normalize_match_path(r) for r in (data.get("active_worktree"), wt_ticket)):
-            if norm and norm not in aliases:
-                aliases.append(norm)
+        data = _read_json_safe(project_path / rel)
+        if data:
+            _append_aliases_from_dict(data, aliases)
+    slices_dir = project_path / ".edge" / "slices"
+    if slices_dir.is_dir():
+        for spath in sorted(slices_dir.glob("*.json")):
+            data = _read_json_safe(spath)
+            if data:
+                _append_aliases_from_dict(data, aliases)
     return aliases
 
 

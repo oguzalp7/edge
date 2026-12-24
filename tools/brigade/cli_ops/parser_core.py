@@ -33,12 +33,18 @@ def register_station_parsers(subparsers: Any) -> None:
     p_triage.add_argument("--transcript", help="Path to transcript file to check context heat before triaging")
 
 
+def _add_slice_arg(parser: Any) -> Any:
+    parser.add_argument("--slice", default=None, help="Target slice slug, ticket ID, branch, or #issue")
+    return parser
+
+
 def register_pipeline_parsers(subparsers: Any) -> None:
     """Register ticket, findings, seal-review, advance, status, graph, and escalation subparsers."""
     p_ticket = subparsers.add_parser("ticket", help="View active ticket or station prompt payload")
     p_ticket.add_argument("repo", help="Path to target repository")
     p_ticket.add_argument("--prompt", action="store_true", help="Print prompt payload for current station")
     p_ticket.add_argument("--format", choices=["toon", "json"], default="toon", help="Output format")
+    _add_slice_arg(p_ticket)
 
     p_find = subparsers.add_parser("add-finding", help="Record a review finding")
     p_find.add_argument("repo", help="Path to target repository")
@@ -49,8 +55,11 @@ def register_pipeline_parsers(subparsers: Any) -> None:
     p_find.add_argument("--desc", required=True, help="Description of finding")
     p_find.add_argument("--fix", help="Suggested remediation")
     p_find.add_argument("--line", type=int, help="Line number")
+    _add_slice_arg(p_find)
 
-    subparsers.add_parser("clear-findings", help="Clear review findings").add_argument("repo", help="Path to target repository")
+    p_clear = subparsers.add_parser("clear-findings", help="Clear review findings")
+    p_clear.add_argument("repo", help="Path to target repository")
+    _add_slice_arg(p_clear)
 
     p_seal = subparsers.add_parser("seal-review", help="Seal 3-axis Examiner review verdict into BrigadeState")
     p_seal.add_argument("repo", help="Path to target repository")
@@ -58,18 +67,22 @@ def register_pipeline_parsers(subparsers: Any) -> None:
     p_seal.add_argument("--summary", required=True, help="Concise 3-axis review summary")
     p_seal.add_argument("--evidence-reviewed", default="", help="Comma-separated evidence paths reviewed")
     p_seal.add_argument("--examiner-cid", default=None, help="Optional Examiner conversation ID")
+    _add_slice_arg(p_seal)
 
     p_adv = subparsers.add_parser("advance", help="Execute guards and advance to next state")
     p_adv.add_argument("repo", help="Path to target repository")
     p_adv.add_argument("--force", action="store_true", help="Force state advance bypassing guard")
+    _add_slice_arg(p_adv)
 
     p_status = subparsers.add_parser("status", help="Print current state card")
     p_status.add_argument("repo", help="Path to target repository")
     p_status.add_argument("--format", choices=["human", "toon", "json"], default="human", help="Output format")
+    _add_slice_arg(p_status)
 
     p_graph = subparsers.add_parser("graph", help="Print ASCII and Mermaid state machine graph")
     p_graph.add_argument("repo", help="Path to target repository")
     p_graph.add_argument("--format", choices=["ascii", "mermaid", "all"], default="all", help="Graph output format")
+    _add_slice_arg(p_graph)
 
 def register_escalation_parsers(subparsers: Any) -> None:
     """Register abort, escalate, and release subparsers."""
@@ -78,14 +91,17 @@ def register_escalation_parsers(subparsers: Any) -> None:
     p_abort.add_argument("--reason", default="Manual abort", help="Reason for aborting")
     p_abort.add_argument("--force", action="store_true", default=True, help="Force worktree cleanup")
     p_abort.add_argument("--constraint", help="Explicit negative constraint to record in flight recorder")
+    _add_slice_arg(p_abort)
 
     p_esc = subparsers.add_parser("escalate", help="Escalate active ticket to captain")
     p_esc.add_argument("repo", help="Path to target repository")
     p_esc.add_argument("--reason", required=True, help="Reason for escalation")
+    _add_slice_arg(p_esc)
 
     p_rel = subparsers.add_parser("release", help="Release escalated ticket following captain decision")
     p_rel.add_argument("repo", help="Path to target repository")
     p_rel.add_argument("--decision", required=True, help="Captain's binding decision")
+    _add_slice_arg(p_rel)
 
 
 def register_worktree_slice_parsers(subparsers: Any) -> None:
@@ -122,6 +138,7 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_prompt.add_argument("repo", help="Path to target repository")
     p_prompt.add_argument("--role", required=True, help="Station role slug")
     p_prompt.add_argument("--ticket", help="Optional ticket ID to bind")
+    _add_slice_arg(p_prompt)
 
     p_crit = subparsers.add_parser("critique-spec", help="Run advisory cross-provider Goldfish Spec Critic")
     p_crit.add_argument("repo", help="Path to target repository")
@@ -140,3 +157,4 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_fin.add_argument("--pr", action="store_true", help="Open a Spec-Anchored GitHub PR")
     p_fin.add_argument("--no-auto-merge", action="store_true", help="Do not auto-merge Two-Way Door PRs")
     p_fin.add_argument("--offline", action="store_true", help="Use local tracker backend")
+    _add_slice_arg(p_fin)

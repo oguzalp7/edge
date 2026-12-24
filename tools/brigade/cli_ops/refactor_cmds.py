@@ -3,7 +3,7 @@
 import argparse
 from typing import Any, Dict, Optional
 
-from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.common import normalize_target_path
 
 
@@ -49,7 +49,9 @@ def cmd_seal_refactor(args: argparse.Namespace) -> int:
     """Synthesize 4-seal machine-generated RefactorReceipt."""
     from tools.brigade.refactor_receipt import build_and_write_refactor_receipt
 
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(normalize_target_path(args.repo))
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     ticket = fsm.state.active_ticket
     base_ref = getattr(args, "base", None) or fsm.state.base_branch or "development"
     slug = getattr(args, "slug", None) or (fsm._derive_refactor_slug(ticket) if ticket else "refactor")

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from tools.brigade.models import Ticket
+from tools.brigade.slice_store import derive_slice_id
 from tools.brigade.station_dispatch import _resolve_target_label
 from tools.brigade.station_rubric import _with_navigation_context, load_station_rubric
 
@@ -71,6 +72,7 @@ def build_seam_architect_prompt(ticket: Ticket, spec_summary: str, repo_path: Op
     """Constructs a prompt for the SEAM_ARCHITECT station."""
     rubric = load_station_rubric("seam-architect", repo_path=repo_path)
     target_label = _resolve_target_label(ticket)
+    slice_flag = f" --slice {derive_slice_id(ticket)}"
     prompt = f"""You are the SEAM_ARCHITECT station worker in Edge Brigade.
 
 MISSION:
@@ -86,7 +88,7 @@ DIRECTIVES:
    - Author hermetic tests in `tests/` covering the acceptance criteria.
    - Run the test suite: verify that the newly written tests FAIL cleanly (RED baseline).
    - If the tests pass before any implementation code is written, the test is invalid!
-4. Hand-off: Commit the red tests and interface declarations, run `brigade advance <repo>` to advance to `SURGERY`, and execute the printed `SWARM_RELAY` `post_message(text="@coder ...")` directive (never guess the next station).
+4. Hand-off: Commit the red tests and interface declarations, run `brigade advance <repo>{slice_flag}` to advance to `SURGERY`, and execute the printed `SWARM_RELAY` `post_message(text="@coder ...")` directive (never guess the next station).
 
 ---
 

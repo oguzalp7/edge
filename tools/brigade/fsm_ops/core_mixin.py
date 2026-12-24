@@ -7,21 +7,71 @@ import json
 
 from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_TIMEOUT_SECONDS, YELLOW_HEAT_THRESHOLD, call_facade
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
+from tools.brigade.slice_store import (
+    brigade_state_path,
+    finalize_slice_record,
+    legacy_checkpoint_path,
+    load_shared_stations,
+    locked_update_brigade_json,
+    migrate_legacy_brigade_if_needed,
+    resolve_slice_ref,
+    slice_checkpoint_path,
+    slice_state_path,
+)
 from tools.brigade.stations import StationRegistry
 from tools.common import normalize_target_path, run_command
-from tools.common.fs import atomic_write_json
+from tools.common.fs import atomic_write_json, resolve_target_repo_root
 
 
 class FsmCoreMixin:
     """Mixin providing core_mixin operations for BrigadeFSM."""
 
-    def __init__(self, target_repo_path: Optional[Path] = None, target_repo: Optional[Path] = None):
-        eff_path = target_repo_path or target_repo or Path.cwd()
-        self.target_repo = normalize_target_path(eff_path)
-        self.state_file = self.target_repo / ".edge" / "brigade.json"
-        self.checkpoint_file = self.target_repo / ".edge" / "checkpoint.json"
+    def __init__(
+        self,
+        target_repo_path: Optional[Path] = None,
+        target_repo: Optional[Path] = None,
+        *,
+        slice_id: Optional[str] = None,
+        auto_resolve: bool = True,
+    ):
+        raw_repo_arg = target_repo_path or target_repo
+        eff_path = raw_repo_arg or Path.cwd()
+        self.target_repo = resolve_target_repo_root(eff_path)
+        migrate_legacy_brigade_if_needed(self.target_repo)
+        bound_slice_id = self._resolve_init_slice_id(slice_id, auto_resolve, raw_repo_arg)
+        self._bind_slice(bound_slice_id)
         self.state = self._load_or_init()
+        if self.slice_id:
+            shared = load_shared_stations(self.target_repo)
+            if shared:
+                self.state.stations.update(shared)
         self.registry = StationRegistry(self.state)
+
+    def _resolve_init_slice_id(
+        self,
+        slice_id: Optional[str],
+        auto_resolve: bool,
+        raw_repo_arg: Optional[Path],
+    ) -> Optional[str]:
+        if slice_id is not None:
+            return resolve_slice_ref(self.target_repo, slice_ref=slice_id)
+        if auto_resolve:
+            return resolve_slice_ref(
+                self.target_repo,
+                slice_ref=None,
+                cwd=Path.cwd(),
+                raw_repo_arg=raw_repo_arg,
+            )
+        return None
+
+    def _bind_slice(self, slice_id: Optional[str]) -> None:
+        self.slice_id: Optional[str] = slice_id
+        if slice_id:
+            self.state_file = slice_state_path(self.target_repo, slice_id)
+            self.checkpoint_file = slice_checkpoint_path(self.target_repo, slice_id)
+        else:
+            self.state_file = brigade_state_path(self.target_repo)
+            self.checkpoint_file = legacy_checkpoint_path(self.target_repo)
 
     def _load_or_init(self) -> BrigadeState:
         if self.state_file.exists():
@@ -39,9 +89,54 @@ class FsmCoreMixin:
         return state
 
     def save(self) -> None:
-        """Atomically saves the state to .edge/brigade.json."""
+        """Atomically saves active slice state or locked-updates .edge/brigade.json."""
         self.state.updated_at = datetime.now(timezone.utc).isoformat()
-        atomic_write_json(self.state_file, self.state.to_dict())
+        payload = self.state.to_dict()
+        if self.slice_id:
+            payload["slice_id"] = self.slice_id
+            atomic_write_json(self.state_file, payload)
+            return
+        if self.state_file.resolve() == brigade_state_path(self.target_repo).resolve():
+            def _merge(raw: Dict[str, Any]) -> Dict[str, Any]:
+                raw.update(payload)
+                return raw
+
+            locked_update_brigade_json(self.target_repo, _merge)
+            return
+        atomic_write_json(self.state_file, payload)
+
+    def _finalize_active_slice(
+        self,
+        message: str,
+        *,
+        from_state: Optional[str] = None,
+        outcome: Optional[str] = None,
+    ) -> None:
+        """Finalize active slice via finalize_slice_record or reset unbound legacy state."""
+        if self.slice_id:
+            finalize_slice_record(
+                self.target_repo,
+                self.slice_id,
+                self.state,
+                message,
+                from_state=from_state,
+                to_state=CycleState.IDLE.value,
+                outcome=outcome,
+            )
+            self._clear_active_state_fields()
+            self.state.current_state = CycleState.IDLE
+            self._bind_slice(None)
+            return
+        self._clear_active_state_fields()
+        self._transition(CycleState.IDLE, message)
+
+    def _clear_active_state_fields(self) -> None:
+        self.state.active_ticket = None
+        self.state.active_branch = None
+        self.state.active_worktree = None
+        self.state.review_findings = []
+        self.state.examiner_receipt = None
+        self.state.blocked_reason = None
 
     def _get_work_dir(self) -> Path:
         """
@@ -120,5 +215,23 @@ class FsmCoreMixin:
             ticket.status = "STAGNATED"
         
         self.state.blocked_reason = f"Stagnated after {ticket.attempt_count if ticket else 0} attempts: {reason}"
+        if self.slice_id:
+            prev_state = self.state.current_state.value if isinstance(self.state.current_state, CycleState) else str(self.state.current_state)
+            self.state.history.append(
+                TransitionLog(
+                    from_state=prev_state,
+                    to_state=CycleState.STAGNATED.value,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    success=True,
+                    message=f"Stagnation rollback: {reason}",
+                    details={},
+                )
+            )
+            self._finalize_active_slice(
+                f"Reset to IDLE after rollback: {reason}",
+                from_state=CycleState.STAGNATED.value,
+                outcome="STAGNATED",
+            )
+            return
         self._transition(CycleState.STAGNATED, f"Stagnation rollback: {reason}")
         self._transition(CycleState.IDLE, "Reset to IDLE after rollback.")

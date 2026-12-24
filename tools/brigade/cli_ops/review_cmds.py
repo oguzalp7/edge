@@ -2,15 +2,15 @@
 
 import argparse
 
-from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.models import ExaminerReceipt, ReviewFinding
-from tools.common import normalize_target_path
 
 
 def cmd_add_finding(args: argparse.Namespace) -> int:
     """Append a review finding to BrigadeState."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     finding = ReviewFinding(
         axis=args.axis, severity=args.severity.upper(), file_path=args.file,
         rule=args.rule, description=args.desc,
@@ -24,8 +24,9 @@ def cmd_add_finding(args: argparse.Namespace) -> int:
 
 def cmd_clear_findings(args: argparse.Namespace) -> int:
     """Clear all review findings from BrigadeState."""
-    repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
     count = len(fsm.state.review_findings)
     fsm.state.review_findings = []
     fsm.save()
@@ -33,24 +34,40 @@ def cmd_clear_findings(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_seal_review(args: argparse.Namespace) -> int:
-    """Seal 3-axis Examiner review verdict into BrigadeState."""
-    repo_path = normalize_target_path(args.repo)
+def _validate_seal_review_inputs(args: argparse.Namespace) -> tuple[str, str, list[str]]:
     verdict = str(getattr(args, "verdict", "") or "").strip().upper()
     summary = str(getattr(args, "summary", "") or "").strip()
     if verdict not in ("PASS", "FAIL"):
         print(f"❌ Invalid verdict '{args.verdict}'. Expected PASS or FAIL.")
-        return 1
+        return "", "", []
     if not summary:
         print("❌ Non-empty --summary is required to seal review.")
-        return 1
+        return "", "", []
     raw_ev = getattr(args, "evidence_reviewed", "") or ""
     evidence = [e.strip() for e in raw_ev.split(",") if e.strip()]
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
-    ticket_id = fsm.state.active_ticket.ticket_id if fsm.state.active_ticket else None
+    return verdict, summary, evidence
+
+
+def _resolve_examiner_cid(args: argparse.Namespace, fsm: object) -> object:
     ex_cid = getattr(args, "examiner_cid", None)
-    if not ex_cid and "examiner" in fsm.state.stations:
-        ex_cid = getattr(fsm.state.stations["examiner"], "conversation_id", None) or None
+    if ex_cid:
+        return ex_cid
+    stations = getattr(getattr(fsm, "state", None), "stations", {}) or {}
+    if "examiner" in stations:
+        return getattr(stations["examiner"], "conversation_id", None) or None
+    return None
+
+
+def cmd_seal_review(args: argparse.Namespace) -> int:
+    """Seal 3-axis Examiner review verdict into BrigadeState."""
+    verdict, summary, evidence = _validate_seal_review_inputs(args)
+    if not verdict:
+        return 1
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
+    ticket_id = fsm.state.active_ticket.ticket_id if fsm.state.active_ticket else None
+    ex_cid = _resolve_examiner_cid(args, fsm)
     fsm.state.examiner_receipt = ExaminerReceipt(
         verdict=verdict, summary=summary, ticket_id=ticket_id, evidence_reviewed=evidence, examiner_cid=ex_cid,
     )

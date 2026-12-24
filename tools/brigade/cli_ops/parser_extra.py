@@ -24,16 +24,21 @@ def register_refactor_parsers(subparsers: Any) -> None:
     p_sref.add_argument("repo", help="Path to target repository")
     p_sref.add_argument("--slug", default=None, help="Refactor receipt slug")
     p_sref.add_argument("--base", default=None, help="Base branch to diff against")
+    p_sref.add_argument("--slice", default=None, help="Target slice slug, ticket ID, branch, or #issue")
 
     p_cm = subparsers.add_parser("confirm-merge", help="Confirm queued PR merge, complete linked tracker issue, and reset FSM to IDLE")
     p_cm.add_argument("repo", help="Path to target repository")
     p_cm.add_argument("--offline", action="store_true", help="Use local tracker backend")
+    p_cm.add_argument("--slice", default=None, help="Target slice slug, ticket ID, branch, or #issue")
 
     p_pause = subparsers.add_parser("pause", help="Safely pause brigade execution and create durable checkpoint")
     p_pause.add_argument("repo", help="Path to target repository")
     p_pause.add_argument("--reason", default="MANUAL_PAUSE", help="Reason for pausing")
+    p_pause.add_argument("--slice", default=None, help="Target slice slug, ticket ID, branch, or #issue")
 
-    subparsers.add_parser("resume", help="Resume brigade execution from durable checkpoint").add_argument("repo", help="Path to target repository")
+    p_resume = subparsers.add_parser("resume", help="Resume brigade execution from durable checkpoint")
+    p_resume.add_argument("repo", help="Path to target repository")
+    p_resume.add_argument("--slice", default=None, help="Target slice slug, ticket ID, branch, or #issue")
 
     p_heat = subparsers.add_parser("check-heat", help="Check context window token heat from transcript")
     p_heat.add_argument("transcript", help="Path to transcript.jsonl or logs directory")

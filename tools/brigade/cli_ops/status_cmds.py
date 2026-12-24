@@ -5,13 +5,15 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.guard.heat_policy import classify_heat_zone
 from tools.brigade.guard.role_detection import normalize_role
 from tools.brigade.models import CycleState, StationRole
+from tools.brigade.slice_store import list_active_slices
 from tools.common import normalize_target_path, toon_encode
 from tools.common.cache_telemetry import SessionCacheTelemetry, analyze_transcript_cache_telemetry
 from tools.common.env import get_active_stations_path, get_brain_dir, resolve_host_path
+from tools.common.fs import resolve_target_repo_root
 
 _STATE_ICONS = {
     CycleState.IDLE: "⚪ IDLE", CycleState.TRIAGE: "🔍 TRIAGE", CycleState.RED_TEST: "🔴 RED_TEST",
@@ -190,19 +192,80 @@ def _print_status_human(state: Any, telemetry_map: Dict[str, Tuple[SessionCacheT
     print("=======================================================\n")
 
 
+def _format_slice_row(repo_arg: str, rec: Dict[str, Any]) -> str:
+    sid = str(rec.get("slice_id") or "")
+    st = str(rec.get("current_state") or "IDLE")
+    ticket = rec.get("active_ticket") if isinstance(rec.get("active_ticket"), dict) else {}
+    tid = str(ticket.get("ticket_id") or "None")
+    age = rec.get("age_hours")
+    age_str = f"{age:.1f}h" if isinstance(age, (int, float)) else "n/a"
+    stale_tag = " [STALE]" if rec.get("stale") else ""
+    line = f"   - {sid} [{st}] {tid} (idle {age_str}){stale_tag}"
+    if rec.get("stale"):
+        line += f"\n     Hint: brigade abort {repo_arg} --slice {sid}"
+    return line
+
+
+def _print_multi_slice_human(
+    repo_arg: str,
+    state: Any,
+    slices: List[Dict[str, Any]],
+    telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]],
+) -> None:
+    print("\n=======================================================\n🎖️  EDGE BRIGADE — MULTI-SLICE DASHBOARD\n=======================================================")
+    print(f"Repository:      {state.repo_path}\nBase Branch:     {state.base_branch}")
+    print(f"\n📂 ACTIVE SLICES ({len(slices)}):")
+    for rec in slices:
+        print(_format_slice_row(repo_arg, rec))
+    _print_status_sections(state, telemetry_map)
+    print("=======================================================\n")
+
+
+def _emit_status_payload(
+    fmt: str,
+    state: Any,
+    telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]],
+    active_slices: Optional[List[Dict[str, Any]]] = None,
+) -> int:
+    data: Dict[str, Any] = {"brigade_status": state.to_dict()}
+    if active_slices is not None:
+        data["active_slices"] = active_slices
+    if telemetry_map:
+        data["station_telemetry"] = _build_station_telemetry_payload(telemetry_map)
+    print(json.dumps(data, indent=2) if fmt == "json" else toon_encode(data))
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
-    """Print current brigade FSM state card with read-only live station telemetry."""
-    repo_path = normalize_target_path(args.repo)
-    state = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path).state
-    telemetry_map = _collect_station_telemetry(state)
+    """Print current brigade FSM state card or multi-slice dashboard."""
     fmt = getattr(args, "format", "human")
-    if fmt in ("toon", "json"):
-        data: Dict[str, Any] = {"brigade_status": state.to_dict()}
-        if telemetry_map:
-            data["station_telemetry"] = _build_station_telemetry_payload(telemetry_map)
-        print(json.dumps(data, indent=2) if fmt == "json" else toon_encode(data))
+    if getattr(args, "slice", None) is not None:
+        fsm, err_rc = open_brigade_fsm(args)
+        if err_rc is not None:
+            return err_rc
+        telemetry_map = _collect_station_telemetry(fsm.state)
+        if fmt in ("toon", "json"):
+            return _emit_status_payload(fmt, fsm.state, telemetry_map)
+        _print_status_human(fsm.state, telemetry_map)
         return 0
-    _print_status_human(state, telemetry_map)
+    repo_root = resolve_target_repo_root(normalize_target_path(args.repo))
+    active_slices = list_active_slices(repo_root)
+    if len(active_slices) >= 2:
+        fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
+        if err_rc is not None:
+            return err_rc
+        telemetry_map = _collect_station_telemetry(fsm.state)
+        if fmt in ("toon", "json"):
+            return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices)
+        _print_multi_slice_human(args.repo, fsm.state, active_slices, telemetry_map)
+        return 0
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
+    telemetry_map = _collect_station_telemetry(fsm.state)
+    if fmt in ("toon", "json"):
+        return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices)
+    _print_status_human(fsm.state, telemetry_map)
     return 0
 
 
@@ -235,31 +298,41 @@ def _print_graph_mermaid(curr: str) -> None:
     print(f"    classDef active fill:#22c55e,stroke:#15803d,stroke-width:3px,color:#fff\n    class {curr} active\n```")
 
 
+def _print_graph_ticket(ticket: Any) -> None:
+    if not ticket:
+        print("\n🎫 ACTIVE TICKET: None (System is IDLE)")
+        return
+    h_b = f"{ticket.health_before}%" if ticket.health_before is not None else "N/A"
+    h_a = f"{ticket.health_after}%" if ticket.health_after is not None else "(in progress)"
+    print(f"\n🎫 ACTIVE TICKET: {ticket.ticket_id} [{ticket.domain}]\n   Target:        {ticket.target_file}:{ticket.line_number}")
+    print(f"   Branch:        {ticket.branch_name}\n   Rule:          {ticket.rule_id} ({ticket.severity})")
+    print(f"   Health Trend:  {h_b} ➔ {h_a} (SLOC: {ticket.sloc_before or 'N/A'} ➔ {ticket.sloc_after or '(in progress)'})")
+    print(f"   Attempts:      {ticket.attempt_count} / {ticket.max_attempts}")
+
+
+def _print_graph_roster(stations: Dict[str, Any]) -> None:
+    print("\n🧑‍🍳 STATION ROSTER:")
+    for role in (StationRole.SPEC_WRITER, StationRole.RESEARCHER, StationRole.SEAM_ARCHITECT, StationRole.CODER, StationRole.SURGEON, StationRole.EXAMINER, StationRole.QA_ENGINEER, StationRole.SPEC_CRITIC):
+        s = stations.get(role.value)
+        dot = "🟢" if s and s.status == "IDLE" else ("🟡" if s else "⚪")
+        cid_s = f"({s.conversation_id[:12]}...)" if s and s.conversation_id else ""
+        print(f"   {dot} {role.value.upper():<20} {s.name if s else 'Not registered'} {cid_s}")
+
+
 def cmd_graph(args: argparse.Namespace) -> int:
     """Render ASCII and optional Mermaid brigade dispatcher state graph."""
     repo_path = normalize_target_path(args.repo)
-    state = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path).state
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
+    state = fsm.state
     curr = state.current_state.value if isinstance(state.current_state, CycleState) else str(state.current_state)
     open_c, res_c, stag_c = _read_core_ledger_counts(repo_path)
     print("\n" + "=" * 65 + "\n🏛️  EDGE BRIGADE — LIVE DISPATCHER & STATE GRAPH\n" + "=" * 65)
     print(f"📍 CURRENT STATE: [{curr}]\n🌿 BASE BRANCH:   {state.base_branch}")
     print(f"📊 LEDGER DEBT:   {open_c} Open | {res_c} Resolved | {stag_c} Stagnated")
-    ticket = state.active_ticket
-    if ticket:
-        h_b = f"{ticket.health_before}%" if ticket.health_before is not None else "N/A"
-        h_a = f"{ticket.health_after}%" if ticket.health_after is not None else "(in progress)"
-        print(f"\n🎫 ACTIVE TICKET: {ticket.ticket_id} [{ticket.domain}]\n   Target:        {ticket.target_file}:{ticket.line_number}")
-        print(f"   Branch:        {ticket.branch_name}\n   Rule:          {ticket.rule_id} ({ticket.severity})")
-        print(f"   Health Trend:  {h_b} ➔ {h_a} (SLOC: {ticket.sloc_before or 'N/A'} ➔ {ticket.sloc_after or '(in progress)'})")
-        print(f"   Attempts:      {ticket.attempt_count} / {ticket.max_attempts}")
-    else:
-        print("\n🎫 ACTIVE TICKET: None (System is IDLE)")
-    print("\n🧑‍🍳 STATION ROSTER:")
-    for role in (StationRole.SPEC_WRITER, StationRole.RESEARCHER, StationRole.SEAM_ARCHITECT, StationRole.CODER, StationRole.SURGEON, StationRole.EXAMINER, StationRole.QA_ENGINEER, StationRole.SPEC_CRITIC):
-        s = state.stations.get(role.value)
-        dot = "🟢" if s and s.status == "IDLE" else ("🟡" if s else "⚪")
-        cid_s = f"({s.conversation_id[:12]}...)" if s and s.conversation_id else ""
-        print(f"   {dot} {role.value.upper():<20} {s.name if s else 'Not registered'} {cid_s}")
+    _print_graph_ticket(state.active_ticket)
+    _print_graph_roster(state.stations)
     flow = "".join(f" ▶ [{s}]* ➔" if s == curr else f" [{s}] ➔" for s in ("IDLE", "TRIAGE", "SURGERY", "VERIFY", "GATE", "QA", "REVIEW", "STAGING", "COMPLETED"))
     print(f"\n🔄 PIPELINE FLOW (ASCII):\n  {flow.rstrip(' ➔')}")
     if getattr(args, "format", "all") in ("mermaid", "all"):

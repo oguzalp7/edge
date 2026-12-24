@@ -41,35 +41,19 @@ def _get_process_lock(store_path: Path) -> threading.RLock:
 
 
 def _reap_stale_lock(lock_path: Path, stale_ttl: float) -> bool:
-    try:
-        age = time.time() - lock_path.stat().st_mtime
-        if age > stale_ttl:
-            os.unlink(lock_path)
-            return True
-    except OSError:
-        return True
-    return False
+    from tools.common import fs as _common_fs
+
+    return _common_fs.reap_stale_lock(lock_path, stale_ttl)
 
 
 def _try_acquire_lockfile(lock_path: Path) -> bool:
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + _LOCK_SPIN_BUDGET_SECONDS
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, str(os.getpid()).encode("ascii", errors="ignore"))
-            finally:
-                os.close(fd)
-            return True
-        except FileExistsError:
-            if _reap_stale_lock(lock_path, _LOCK_STALE_TTL_SECONDS):
-                continue
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.001)
-        except OSError:
-            return False
+    from tools.common import fs as _common_fs
+
+    return _common_fs.acquire_lockfile(
+        lock_path,
+        stale_ttl=_LOCK_STALE_TTL_SECONDS,
+        timeout=_LOCK_SPIN_BUDGET_SECONDS,
+    )
 
 
 @contextmanager

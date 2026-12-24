@@ -1,10 +1,33 @@
 """Lazy symbol forwarding and CLI I/O helpers for tools.brigade.cli_ops."""
 
+import argparse
 import importlib
 import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def open_brigade_fsm(
+    args: argparse.Namespace,
+    *,
+    auto_resolve: bool = True,
+) -> Tuple[Optional[Any], Optional[int]]:
+    """Open BrigadeFSM honoring optional --slice; prints error and returns (None, 1) on failure."""
+    from tools.brigade.slice_store import SliceResolutionError
+
+    repo_path = resolve_symbol("normalize_target_path", "tools.common")(args.repo)
+    slice_ref = getattr(args, "slice", None)
+    fsm_cls = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")
+    try:
+        if slice_ref is not None:
+            return fsm_cls(repo_path, slice_id=slice_ref, auto_resolve=auto_resolve), None
+        if not auto_resolve:
+            return fsm_cls(repo_path, auto_resolve=False), None
+        return fsm_cls(repo_path), None
+    except SliceResolutionError as exc:
+        print(f"❌ {exc}")
+        return None, 1
 
 
 def resolve_symbol(attr_name: str, module_path: str, symbol_name: Optional[str] = None) -> Any:

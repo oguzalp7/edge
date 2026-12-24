@@ -24,6 +24,9 @@ _WIN_DRIVE_RE = re.compile(r"^([a-zA-Z]):(?:/(.*))?$")
 _WSL_UNC_RE = re.compile(r"^//wsl(?:\.localhost|\$)/[^/]+(/.*)?$", re.IGNORECASE)
 
 
+DEFAULT_MAX_ACTIVE_SLICES: int = 4
+
+
 @dataclass
 class MachineConfig:
     """User-level machine portability configuration stored at ~/.edge/machine.json."""
@@ -37,6 +40,7 @@ class MachineConfig:
     updated_at: str = ""
     auto_tunnel: bool = True
     heat_thresholds: Dict[str, int] = field(default_factory=dict)
+    max_active_slices: int = DEFAULT_MAX_ACTIVE_SLICES
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -48,6 +52,7 @@ class MachineConfig:
             "persona_tone": self.persona_tone,
             "updated_at": self.updated_at,
             "auto_tunnel": self.auto_tunnel,
+            "max_active_slices": self.max_active_slices,
         }
         if self.heat_thresholds:
             payload["heat_thresholds"] = dict(self.heat_thresholds)
@@ -68,7 +73,34 @@ class MachineConfig:
             updated_at=str(data.get("updated_at") if data.get("updated_at") is not None else defaults.updated_at),
             auto_tunnel=_coerce_bool(data.get("auto_tunnel"), defaults.auto_tunnel),
             heat_thresholds=_coerce_heat_thresholds(data.get("heat_thresholds")),
+            max_active_slices=_coerce_positive_int(data.get("max_active_slices"), defaults.max_active_slices),
         )
+
+
+def _coerce_positive_int(value: Any, default: int = DEFAULT_MAX_ACTIVE_SLICES) -> int:
+    """Accept strictly positive int values (excluding bool); fall back to default."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return default
+
+
+def _parse_positive_env_int(raw: str) -> Optional[int]:
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parsed = int(text)
+    except ValueError:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def get_max_active_slices() -> int:
+    """Resolve max concurrent slices: EDGE_MAX_ACTIVE_SLICES > machine.json > 4."""
+    env_val = _parse_positive_env_int(os.environ.get("EDGE_MAX_ACTIVE_SLICES", ""))
+    if env_val is not None:
+        return env_val
+    return _coerce_positive_int(load_machine_config().max_active_slices, DEFAULT_MAX_ACTIVE_SLICES)
 
 
 def _coerce_heat_thresholds(raw: Any) -> Dict[str, int]:

@@ -3,15 +3,18 @@
 import argparse
 from pathlib import Path
 
-from tools.brigade.cli_ops._facade import resolve_symbol
+from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.models import StationRole
+from tools.brigade.slice_store import load_shared_stations, update_shared_station
 from tools.common import normalize_target_path
 
 
 def cmd_init(args: argparse.Namespace) -> int:
     """Initialize brigade state in target repository."""
     repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
+    if err_rc is not None:
+        return err_rc
     fsm.state.base_branch = args.base_branch
     fsm.save()
     print(f"✅ Brigade initialized at {repo_path}")
@@ -23,7 +26,9 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_register(args: argparse.Namespace) -> int:
     """Register a persistent station worker in brigade state."""
     repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
+    if err_rc is not None:
+        return err_rc
     try:
         role = StationRole(args.role)
     except ValueError:
@@ -31,7 +36,7 @@ def cmd_register(args: argparse.Namespace) -> int:
         return 1
     model = getattr(args, "model", "flash") or "flash"
     station = fsm.registry.register(role, args.conversation_id, args.name, model=model)
-    fsm.save()
+    update_shared_station(fsm.target_repo, role.value, station.to_dict())
     print(f"✅ Registered station '{station.name}' [{station.role}] (model: {station.model})")
     print(f"   Conversation ID: {station.conversation_id}")
     print(f"   Model:           {station.model}")
@@ -41,14 +46,16 @@ def cmd_register(args: argparse.Namespace) -> int:
 def cmd_unregister(args: argparse.Namespace) -> int:
     """Unregister a station worker by role."""
     repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
+    fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
+    if err_rc is not None:
+        return err_rc
     try:
         role = StationRole(args.role)
     except ValueError:
         print(f"❌ Invalid role '{args.role}'.")
         return 1
     if fsm.registry.unregister(role):
-        fsm.save()
+        update_shared_station(fsm.target_repo, role.value, None)
         print(f"✅ Unregistered station for role '{role.value}'")
         return 0
     print(f"⚠️ No station registered for role '{role.value}'")
@@ -58,8 +65,7 @@ def cmd_unregister(args: argparse.Namespace) -> int:
 def cmd_stations(args: argparse.Namespace) -> int:
     """Print registered kitchen stations."""
     repo_path = normalize_target_path(args.repo)
-    fsm = resolve_symbol("BrigadeFSM", "tools.brigade.fsm")(repo_path)
-    stations = fsm.state.stations
+    stations = load_shared_stations(repo_path)
     print("\n=======================================================")
     print("🏛️  EDGE BRIGADE — REGISTERED STATIONS")
     print("=======================================================")

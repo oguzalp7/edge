@@ -121,10 +121,7 @@ class FsmRefactorSealMixin:
                 ret_kwargs["base_branch"] = self.state.base_branch or "development"
             call_facade("return_worktree", return_worktree)(self.target_repo, ticket.worktree_path, **ret_kwargs)
         self._archive_ticket_spec(ticket)
-        self.state.active_ticket = None
-        self.state.active_branch = None
-        self.state.active_worktree = None
-        self.state.review_findings = []
-        self.state.examiner_receipt = None
-        self.state.blocked_reason = None
-        self._transition(CycleState.IDLE, f"Slice {ticket.ticket_id} finished and merged cleanly.")
+        self._finalize_active_slice(
+            f"Slice {ticket.ticket_id} finished and merged cleanly.",
+            outcome="FINISHED",
+        )
