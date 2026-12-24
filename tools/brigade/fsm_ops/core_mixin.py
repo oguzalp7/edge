@@ -114,6 +114,9 @@ class FsmCoreMixin:
     ) -> None:
         """Finalize active slice via finalize_slice_record or reset unbound legacy state."""
         if self.slice_id:
+            prev_st = from_state or (
+                self.state.current_state.value if isinstance(self.state.current_state, CycleState) else str(self.state.current_state)
+            )
             finalize_slice_record(
                 self.target_repo,
                 self.slice_id,
@@ -123,6 +126,12 @@ class FsmCoreMixin:
                 to_state=CycleState.IDLE.value,
                 outcome=outcome,
             )
+            if prev_st == CycleState.QA.value or any(
+                getattr(log, "from_state", None) == CycleState.QA.value for log in self.state.history[-1:]
+            ):
+                from tools.brigade.locks import release_qa_lock
+
+                release_qa_lock(self.target_repo, self.slice_id)
             self._clear_active_state_fields()
             self.state.current_state = CycleState.IDLE
             self._bind_slice(None)

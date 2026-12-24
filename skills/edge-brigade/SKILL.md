@@ -184,6 +184,12 @@ Transitions are **stateless reducers** governed purely by process exit codes and
 - **`release`**: Records the captain's binding decision and automatically resumes execution from the exact paused state.
 - **`abort`**: Emergency terminate button. Logs the dead-end and optional negative constraint to the flight recorder, terminates worktree processes, calls `treehouse return --force`, and resets the FSM to `IDLE`.
 
+### 5. Multi-Session Concurrent Slices & Self-Healing Locks
+- **Per-Slice Storage:** Each active slice lives in `.edge/slices/<slice-id>.json` (+ `<slice-id>.checkpoint.json`) anchored at the primary repository root; terminal transitions (`finish-slice`, `abort`, `confirm-merge`, `rollback_stagnated`) unlink active slice files and append compact `TransitionLog` entries to `.edge/brigade.json` under `.edge/locks/brigade.lock`.
+- **Subcommand `--slice <ref>` Resolver:** Pass `--slice <slug|ticket_id|branch|#issue>` after any slice subcommand (`advance`, `ticket`, `prompt`, `add-finding`, `clear-findings`, `seal-review`, `seal-refactor`, `finish-slice`, `confirm-merge`, `abort`, `escalate`, `release`, `pause`, `resume`, `status`, `graph`). Unflagged commands resolve via `EDGE_SLICE_ID` or worktree CWD, falling back only when exactly 1 slice is active (failing closed exit 1 when `>= 2` slices are ambiguous).
+- **Admission Guards & Concurrency Cap (`max_active_slices`):** Default `4` (configurable via `~/.edge/machine.json` `max_active_slices` or `EDGE_MAX_ACTIVE_SLICES`; excludes `PAUSED` and `AWAITING_MERGE`). Duplicate `slice_id`, branch, or `--issue` are unconditionally denied; overlapping `expected_files` require `--allow-overlap`.
+- **Optimistic Rebase & Exclusive Live QA:** `finish-slice` runs `git rebase` + hermetic verification unlocked and holds `.edge/locks/merge.lock` (60s TTL + dead-PID reclaim, max 2 retries) only for `is-ancestor` + `ff-only` + finalize (`--pr` stays lock-free). `GATE -> QA` holds slice-owned `.edge/locks/qa.lock` (30m TTL + dead-slice/non-QA reclaim, auto-released on every QA exit); bypass with `--allow-parallel-qa`.
+
 ---
 
 ## ⚡ CLI Reference & Usage

@@ -28,7 +28,10 @@ def cmd_advance(args: argparse.Namespace) -> int:
     if err_rc is not None:
         return err_rc
     prev = fsm.state.current_state
-    success, next_state, message = fsm.advance(force=args.force)
+    adv_kwargs: Dict[str, Any] = {"force": args.force}
+    if getattr(args, "allow_parallel_qa", False):
+        adv_kwargs["allow_parallel_qa"] = True
+    success, next_state, message = fsm.advance(**adv_kwargs)
     if success:
         print(f"🚀 STATE ADVANCED: [{prev.value}] ➔ [{next_state.value}]\n   Result: {message}")
         _print_handoff_banner(fsm.get_next_station_handoff(next_state))

@@ -38,7 +38,17 @@ class FsmAdvanceDispatchMixin:
         except Exception as e:
             print(f"[WARN] Failed to record guard failure in flight recorder: {e}")
 
-    def _advance_from_gate(self, force: bool = False) -> Tuple[bool, CycleState, str]:
+    def _try_acquire_qa_slot(self, allow_parallel_qa: bool) -> Tuple[bool, str]:
+        if allow_parallel_qa or not getattr(self, "slice_id", None):
+            return True, ""
+        from tools.brigade.locks import acquire_qa_lock
+
+        lock_res = acquire_qa_lock(self.target_repo, self.slice_id)
+        if not lock_res.acquired:
+            return False, lock_res.reason
+        return True, ""
+
+    def _advance_from_gate(self, force: bool = False, allow_parallel_qa: bool = False) -> Tuple[bool, CycleState, str]:
         """Handles advance logic from GATE to either QA (preflight checked) or REVIEW."""
         curr = CycleState.GATE
         passed, msg, details = self.guard_gate_to_next()
@@ -55,6 +65,10 @@ class FsmAdvanceDispatchMixin:
             if not drift_ok and not force:
                 self._record_guard_failure(curr, drift_msg, {"db_drift": True})
                 return False, curr, f"QA Preflight blocked advancement: {drift_msg}"
+            qa_ok, qa_err = self._try_acquire_qa_slot(allow_parallel_qa)
+            if not qa_ok:
+                self._record_guard_failure(curr, qa_err, {"qa_lock_busy": True})
+                return False, curr, f"QA slot busy: {qa_err}"
 
             adv_msg = "Gate passed; Lavish prototype detected -> advancing to QA."
             self._transition(CycleState.QA, adv_msg, details)

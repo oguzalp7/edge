@@ -84,17 +84,17 @@ brigade register <repo_path> --role qa_engineer --conversation-id <id> --model g
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>
 
-# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket)
-brigade start-slice <repo_path> --name <slice-adi> --track feature --issue <child_issue> --parent-issue <parent_issue>
+# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; max_active_slices = 4 varsayılan)
+brigade start-slice <repo_path> --name <slice-adi> --track feature --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
 
 # 5. İşi İlerlet (Deterministik Kapılar Geçişi Yönetir: VERIFY -> GATE -> [QA] -> REVIEW -> STAGING)
-brigade advance <repo_path>
+brigade advance <repo_path> --slice <slice-adi> [--allow-parallel-qa]
 
 # 5b. Examiner 3-Eksenli İnceleme Mührü (REVIEW -> STAGING öncesi zorunlu)
-brigade seal-review <repo_path> --verdict PASS --summary "<summary>" --evidence-reviewed "<paths>"
+brigade seal-review <repo_path> --slice <slice-adi> --verdict PASS --summary "<summary>" --evidence-reviewed "<paths>"
 
 # 6. Dikey Dilimi Tamamla (development Dalına Fast-Forward Merge, Şartname Arşivleme & Worktree İadesi)
-brigade finish-slice <repo_path>
+brigade finish-slice <repo_path> --slice <slice-adi>
 
 # 6b. Specs-to-PR Köprüsü (no-mistakes öncesi intent kilitleme ve Pocock/Horthy PR gövdesi üretimi)
 brigade prepare-ship <repo_path> --base staging --format pr

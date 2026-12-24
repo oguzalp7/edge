@@ -28,7 +28,7 @@ class FsmTransitionsMixin:
         self._transition(next_state, msg, details)
         return True, self.state.current_state, msg
 
-    def advance(self, force: bool = False) -> Tuple[bool, CycleState, str]:
+    def advance(self, force: bool = False, allow_parallel_qa: bool = False) -> Tuple[bool, CycleState, str]:
         """
         Advances the state machine to the next deterministic state.
         Order: VERIFY -> GATE -> [QA] -> REVIEW -> STAGING -> COMPLETED -> IDLE.
@@ -52,7 +52,7 @@ class FsmTransitionsMixin:
             return self._advance_guarded(curr, guard_fn, next_st, prefix, force=force)
 
         complex_handlers = {
-            CycleState.GATE: lambda: self._advance_from_gate(force),
+            CycleState.GATE: lambda: self._advance_from_gate(force, allow_parallel_qa=allow_parallel_qa),
             CycleState.QA: lambda: self._advance_from_qa(force),
             CycleState.REVIEW: lambda: self._advance_from_review(force),
             CycleState.POLISH: lambda: self._advance_from_polish(force),
@@ -69,9 +69,12 @@ class FsmTransitionsMixin:
         return False, curr, f"Unknown state {curr}."
 
     def _transition(self, to_state: CycleState, message: str, details: Optional[Dict[str, Any]] = None) -> None:
+        from_st = self.state.current_state
+        from_val = from_st.value if isinstance(from_st, CycleState) else str(from_st)
+        to_val = to_state.value if isinstance(to_state, CycleState) else str(to_state)
         log = TransitionLog(
-            from_state=self.state.current_state.value if isinstance(self.state.current_state, CycleState) else str(self.state.current_state),
-            to_state=to_state.value if isinstance(to_state, CycleState) else str(to_state),
+            from_state=from_val,
+            to_state=to_val,
             timestamp=datetime.now(timezone.utc).isoformat(),
             success=True,
             message=message,
@@ -80,6 +83,10 @@ class FsmTransitionsMixin:
         self.state.history.append(log)
         self.state.current_state = to_state
         self.save()
+        if from_val == CycleState.QA.value and to_val != CycleState.QA.value and getattr(self, "slice_id", None):
+            from tools.brigade.locks import release_qa_lock
+
+            release_qa_lock(self.target_repo, self.slice_id)
 
     def _record_abort_and_release_worktree(
         self, ticket: Ticket, reason: str, force: bool, negative_constraint: Optional[str]

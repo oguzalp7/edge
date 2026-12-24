@@ -72,6 +72,7 @@ def register_pipeline_parsers(subparsers: Any) -> None:
     p_adv = subparsers.add_parser("advance", help="Execute guards and advance to next state")
     p_adv.add_argument("repo", help="Path to target repository")
     p_adv.add_argument("--force", action="store_true", help="Force state advance bypassing guard")
+    p_adv.add_argument("--allow-parallel-qa", action="store_true", default=False, help="Bypass exclusive qa.lock on GATE -> QA")
     _add_slice_arg(p_adv)
 
     p_status = subparsers.add_parser("status", help="Print current state card")

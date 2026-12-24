@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from tools.brigade.cli_ops._facade import open_brigade_fsm, resolve_symbol
 from tools.brigade.guard.heat_policy import classify_heat_zone
 from tools.brigade.guard.role_detection import normalize_role
+from tools.brigade.locks import read_active_locks
 from tools.brigade.models import CycleState, StationRole
 from tools.brigade.slice_store import list_active_slices
 from tools.common import normalize_target_path, toon_encode
@@ -206,17 +207,28 @@ def _format_slice_row(repo_arg: str, rec: Dict[str, Any]) -> str:
     return line
 
 
+def _print_active_locks_section(active_locks: Dict[str, Dict[str, Any]]) -> None:
+    if not active_locks:
+        return
+    print(f"\n🔒 ACTIVE LOCKS ({len(active_locks)}):")
+    for lock_name, meta in active_locks.items():
+        holder = meta.get("slice_id") or meta.get("path") or "held"
+        print(f"   - {lock_name}: {holder}")
+
+
 def _print_multi_slice_human(
     repo_arg: str,
     state: Any,
     slices: List[Dict[str, Any]],
     telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]],
+    active_locks: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> None:
     print("\n=======================================================\n🎖️  EDGE BRIGADE — MULTI-SLICE DASHBOARD\n=======================================================")
     print(f"Repository:      {state.repo_path}\nBase Branch:     {state.base_branch}")
     print(f"\n📂 ACTIVE SLICES ({len(slices)}):")
     for rec in slices:
         print(_format_slice_row(repo_arg, rec))
+    _print_active_locks_section(active_locks or {})
     _print_status_sections(state, telemetry_map)
     print("=======================================================\n")
 
@@ -226,10 +238,13 @@ def _emit_status_payload(
     state: Any,
     telemetry_map: Dict[str, Tuple[SessionCacheTelemetry, str]],
     active_slices: Optional[List[Dict[str, Any]]] = None,
+    active_locks: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> int:
     data: Dict[str, Any] = {"brigade_status": state.to_dict()}
     if active_slices is not None:
         data["active_slices"] = active_slices
+    if active_locks:
+        data["active_locks"] = active_locks
     if telemetry_map:
         data["station_telemetry"] = _build_station_telemetry_payload(telemetry_map)
     print(json.dumps(data, indent=2) if fmt == "json" else toon_encode(data))
@@ -239,16 +254,18 @@ def _emit_status_payload(
 def cmd_status(args: argparse.Namespace) -> int:
     """Print current brigade FSM state card or multi-slice dashboard."""
     fmt = getattr(args, "format", "human")
+    repo_root = resolve_target_repo_root(normalize_target_path(args.repo))
+    active_locks = read_active_locks(repo_root)
     if getattr(args, "slice", None) is not None:
         fsm, err_rc = open_brigade_fsm(args)
         if err_rc is not None:
             return err_rc
         telemetry_map = _collect_station_telemetry(fsm.state)
         if fmt in ("toon", "json"):
-            return _emit_status_payload(fmt, fsm.state, telemetry_map)
+            return _emit_status_payload(fmt, fsm.state, telemetry_map, active_locks=active_locks)
         _print_status_human(fsm.state, telemetry_map)
+        _print_active_locks_section(active_locks)
         return 0
-    repo_root = resolve_target_repo_root(normalize_target_path(args.repo))
     active_slices = list_active_slices(repo_root)
     if len(active_slices) >= 2:
         fsm, err_rc = open_brigade_fsm(args, auto_resolve=False)
@@ -256,16 +273,17 @@ def cmd_status(args: argparse.Namespace) -> int:
             return err_rc
         telemetry_map = _collect_station_telemetry(fsm.state)
         if fmt in ("toon", "json"):
-            return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices)
-        _print_multi_slice_human(args.repo, fsm.state, active_slices, telemetry_map)
+            return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices, active_locks=active_locks)
+        _print_multi_slice_human(args.repo, fsm.state, active_slices, telemetry_map, active_locks=active_locks)
         return 0
     fsm, err_rc = open_brigade_fsm(args)
     if err_rc is not None:
         return err_rc
     telemetry_map = _collect_station_telemetry(fsm.state)
     if fmt in ("toon", "json"):
-        return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices)
+        return _emit_status_payload(fmt, fsm.state, telemetry_map, active_slices=active_slices, active_locks=active_locks)
     _print_status_human(fsm.state, telemetry_map)
+    _print_active_locks_section(active_locks)
     return 0
 
 

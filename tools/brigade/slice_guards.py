@@ -62,6 +62,13 @@ def _format_cap_slice_entry(rec: Dict[str, Any]) -> str:
     return f"{sid} [{st}]{tag}"
 
 
+def _stale_conflict_suffix(rec: Dict[str, Any]) -> str:
+    if not rec.get("stale"):
+        return ""
+    sid = str(rec.get("slice_id") or "")
+    return f" [STALE] (idle >24h — run 'brigade abort <repo> --slice {sid}' to reclaim)"
+
+
 def _check_identity_conflict(
     rec: Dict[str, Any],
     slice_id: str,
@@ -69,16 +76,17 @@ def _check_identity_conflict(
     issue_number: Optional[int],
 ) -> Optional[str]:
     sid = str(rec.get("slice_id") or "")
+    stale_note = _stale_conflict_suffix(rec)
     if sid.lower() == slice_id.lower():
-        return f"Cannot start slice: slice_id '{slice_id}' is already active (unconditional identity deny)."
+        return f"Cannot start slice: slice_id '{slice_id}' is already active (unconditional identity deny).{stale_note}"
     ticket = rec.get("active_ticket") if isinstance(rec.get("active_ticket"), dict) else {}
     br_low = branch_name.strip().lower()
     if br_low:
         for existing_br in (ticket.get("branch_name"), rec.get("active_branch")):
             if existing_br and str(existing_br).strip().lower() == br_low:
-                return f"Cannot start slice: branch '{branch_name}' is already owned by slice '{sid}'."
+                return f"Cannot start slice: branch '{branch_name}' is already owned by slice '{sid}'.{stale_note}"
     if issue_number is not None and ticket.get("issue_number") == issue_number:
-        return f"Cannot start slice: issue #{issue_number} is already owned by slice '{sid}'."
+        return f"Cannot start slice: issue #{issue_number} is already owned by slice '{sid}'.{stale_note}"
     return None
 
 
@@ -128,7 +136,7 @@ def _check_file_overlaps(
         if shared:
             sid = str(rec.get("slice_id") or "")
             conflicts.append(sid)
-            details.append(f"{sid} ({', '.join(shared)})")
+            details.append(f"{sid} ({', '.join(shared)}){_stale_conflict_suffix(rec)}")
     if not conflicts:
         return None
     return AdmissionResult(

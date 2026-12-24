@@ -61,6 +61,7 @@ class FsmGuardsEntryMixin:
                 repo_path=self.target_repo,
                 branch_name=ticket.branch_name,
                 lease_holder=f"brigade-{ticket.ticket_id}",
+                base_branch=self.state.base_branch or None,
             )
             if not ok:
                 return False, f"Failed to acquire isolated worktree: {err}", {"error": err}
