@@ -1808,3 +1808,852 @@ def test_afk_guard_denies_mutations_to_edge_slices_and_locks_in_strict_and_yolo_
     # Read-only tool calls on .edge/slices/ remain permitted
     read_payload = {"toolCall": {"name": "read_file", "args": {"Path": target_path}}}
     assert afk_guard.apply_afk_guard(read_payload, afk_mode=afk_mode) is None
+
+
+
+# ===========================================================================
+# SLICE 2 (#54: multislice-admission-worktree) RED CONTRACT TESTS
+# ===========================================================================
+# Explicit Seam Contracts (for CODER implementation):
+# - `tools.brigade.slice_guards`:
+#     - `admission_lock_path(repo_root: Path) -> Path`  (`.edge/locks/admission.lock`)
+#     - `@dataclass class AdmissionResult`:
+#         allowed: bool
+#         reason: str = ""
+#         warnings: List[str] = field(default_factory=list)
+#         claim_path: Optional[Path] = None
+#         conflicting_slices: List[str] = field(default_factory=list)
+#     - `admit_and_claim_slice(
+#           repo_root: Path,
+#           slice_id: str,
+#           *,
+#           branch_name: str,
+#           issue_number: Optional[int] = None,
+#           expected_files: Optional[Sequence[str]] = None,
+#           target_file: str = "",
+#           allow_overlap: bool = False,
+#       ) -> AdmissionResult`
+#     - `release_slice_claim(claim_path: Optional[Path]) -> None`
+# - `tools.brigade.fsm_ops.slice_start.FsmSliceStartMixin.start_slice`:
+#     - accepts `allow_overlap: bool = False`
+#     - claims `.edge/slices/<id>.json` via `admit_and_claim_slice` BEFORE leasing worktree
+#     - unlinks claimed slice via `release_slice_claim` if worktree lease fails
+#     - passes `base_branch=self.state.base_branch` to `acquire_worktree`
+# - `tools.brigade.fsm_ops.triage`:
+#     - skips ledger items whose `target_file` or `ticket_id` is already owned by any active slice
+#     - claims & persists triaged slice to `.edge/slices/<id>.json` via admission guard (enforcing cap)
+#     - `cmd_triage` opens `BrigadeFSM(repo, auto_resolve=False)`
+# - `tools.brigade.worktree_git.acquire_git_worktree`:
+#     - accepts `base_branch: Optional[str] = None`; forks via
+#       `["git", "worktree", "add", "-b", branch_name, str(wt_path), base_branch]` when provided
+# - `tools.brigade.worktree.acquire_worktree`:
+#     - accepts `base_branch: Optional[str] = None`; passes `--base <base_branch>` to `treehouse get`
+#       and forwards `base_branch` to `acquire_git_worktree` on native git or Treehouse fallback
+# - `tools.brigade.cli_ops.{parser_core,slice_cmds}`:
+#     - `start-slice` accepts `--allow-overlap` and forwards `allow_overlap` to `fsm.start_slice`
+# - S1 Examiner Advisory Hygiene:
+#     - `slice_store.finalize_slice_record` also unlinks `<slice>.checkpoint.json.bak`
+#     - `station_cmds.cmd_stations` anchors `repo` via `resolve_target_repo_root`
+
+
+def _seed_core_ledger(repo: Path, items: List[Dict[str, Any]], track: str = "core") -> Path:
+    return _write_json(repo / ".edge" / "ledger" / f"{track}.json", {"version": "1.0.0", "items": items})
+
+
+def _make_ledger_item(
+    file_path: str,
+    *,
+    rule_id: str = "RULE-DB-LEAK",
+    severity: str = "CRITICAL",
+    line_number: int = 10,
+    title: str = "Direct DB query in action",
+    status: str = "OPEN",
+) -> Dict[str, Any]:
+    return {
+        "file_path": file_path,
+        "rule_id": rule_id,
+        "severity": severity,
+        "line_number": line_number,
+        "title": title,
+        "suggested_fix": "Extract repository helper",
+        "fingerprint": f"fp-{file_path}-{line_number}",
+        "status": status,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 9. Slice 2: Admission & Overlap Guards (tools/brigade/slice_guards.py)
+# ---------------------------------------------------------------------------
+
+
+def test_s2_admission_cap_enforces_default_4_and_overrides_excluding_paused_and_awaiting_merge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrency cap defaults to 4, honors EDGE_MAX_ACTIVE_SLICES & machine.json, excludes PAUSED/AWAITING_MERGE."""
+    from tools.brigade import slice_guards
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    monkeypatch.delenv("EDGE_MAX_ACTIVE_SLICES", raising=False)
+
+    # Default cap = 4: seed 3 running + 1 PAUSED + 1 AWAITING_MERGE => 3 counted < 4 => 4th running allowed!
+    _seed_slice_file(repo, "run-1", _make_ticket("run-1", target_file="src/f1.py"), current_state=CycleState.SURGERY)
+    _seed_slice_file(repo, "run-2", _make_ticket("run-2", target_file="src/f2.py"), current_state=CycleState.VERIFY)
+    _seed_slice_file(repo, "run-3", _make_ticket("run-3", target_file="src/f3.py"), current_state=CycleState.REVIEW)
+    _seed_slice_file(repo, "paused-1", _make_ticket("paused-1", target_file="src/p1.py"), current_state=CycleState.PAUSED)
+    _seed_slice_file(
+        repo, "merge-1", _make_ticket("merge-1", target_file="src/m1.py"), current_state=CycleState.AWAITING_MERGE
+    )
+
+    res_4th = slice_guards.admit_and_claim_slice(
+        repo,
+        "run-4",
+        branch_name="feat/run-4",
+        expected_files=["src/f4.py"],
+    )
+    assert res_4th.allowed is True, f"4th running slice should be admitted (PAUSED/AWAITING_MERGE excluded): {res_4th.reason}"
+    assert res_4th.claim_path is not None and res_4th.claim_path.is_file()
+    _seed_slice_file(repo, "run-4", _make_ticket("run-4", target_file="src/f4.py"), current_state=CycleState.RED_TEST)
+
+    # 5th running slice exceeds default cap of 4 => denied
+    res_5th = slice_guards.admit_and_claim_slice(
+        repo,
+        "run-5",
+        branch_name="feat/run-5",
+        expected_files=["src/f5.py"],
+    )
+    assert res_5th.allowed is False
+    assert not (repo / ".edge" / "slices" / "run-5.json").exists()
+    assert not slice_guards.admission_lock_path(repo).exists()
+
+    # machine.json override (= 5) admits 5th slice
+    common_env.save_machine_config(common_env.MachineConfig(max_active_slices=5))
+    res_5th_cfg = slice_guards.admit_and_claim_slice(
+        repo,
+        "run-5",
+        branch_name="feat/run-5",
+        expected_files=["src/f5.py"],
+    )
+    assert res_5th_cfg.allowed is True
+    slice_guards.release_slice_claim(res_5th_cfg.claim_path)
+
+    # EDGE_MAX_ACTIVE_SLICES env (= 2) overrides machine.json (= 5) and denies
+    monkeypatch.setenv("EDGE_MAX_ACTIVE_SLICES", "2")
+    res_env_cap = slice_guards.admit_and_claim_slice(
+        repo,
+        "run-6",
+        branch_name="feat/run-6",
+        expected_files=["src/f6.py"],
+    )
+    assert res_env_cap.allowed is False
+    assert not (repo / ".edge" / "slices" / "run-6.json").exists()
+
+
+def test_s2_admission_cap_deny_lists_active_and_stale_slices_via_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Negative test (Bounds): CLI start-slice at cap exits 1 listing active slices and >24h [STALE] markers."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    monkeypatch.setenv("EDGE_MAX_ACTIVE_SLICES", "2")
+
+    stale_ts = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    _seed_slice_file(
+        repo, "stale-cap-slice", _make_ticket("stale-cap-slice", target_file="src/s1.py"),
+        current_state=CycleState.SURGERY, updated_at=stale_ts,
+    )
+    _seed_slice_file(
+        repo, "fresh-cap-slice", _make_ticket("fresh-cap-slice", target_file="src/s2.py"),
+        current_state=CycleState.REVIEW, updated_at=fresh_ts,
+    )
+
+    rc, out, err = _run_cli(
+        [
+            "start-slice", str(repo),
+            "--name", "overflow-slice",
+            "--expected-files", "src/s3.py",
+            "--offline",
+        ],
+        capsys,
+    )
+    combined = f"{out}\n{err}"
+    assert rc == 1
+    assert "stale-cap-slice" in combined
+    assert "fresh-cap-slice" in combined
+    assert "[STALE]" in combined
+    assert not (repo / ".edge" / "slices" / "overflow-slice.json").exists()
+
+
+@pytest.mark.parametrize("existing_state", [CycleState.SURGERY, CycleState.PAUSED, CycleState.AWAITING_MERGE])
+@pytest.mark.parametrize("conflict_kind", ["slice_id", "branch_name", "issue_number"])
+def test_s2_unconditional_identity_deny_blocks_duplicates_even_with_allow_overlap(
+    existing_state: CycleState,
+    conflict_kind: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Negative test (ABAC / Identity Uniqueness): duplicate slice_id/branch/--issue denies even with --allow-overlap."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    existing_ticket = _make_ticket(
+        "existing-alpha",
+        branch_name="feat/existing-alpha",
+        issue_number=88,
+        target_file="src/existing.py",
+    )
+    existing_file = _seed_slice_file(repo, "existing-alpha", existing_ticket, current_state=existing_state)
+    existing_before = existing_file.read_bytes()
+
+    if conflict_kind == "slice_id":
+        from tools.brigade import slice_guards
+
+        res = slice_guards.admit_and_claim_slice(
+            repo,
+            "existing-alpha",
+            branch_name="feat/completely-different",
+            issue_number=99,
+            expected_files=["src/other.py"],
+            allow_overlap=True,
+        )
+        assert res.allowed is False
+        assert "existing-alpha" in res.reason
+    elif conflict_kind == "branch_name":
+        from tools.brigade import slice_guards
+
+        res = slice_guards.admit_and_claim_slice(
+            repo,
+            "brand-new-id",
+            branch_name="feat/existing-alpha",
+            issue_number=99,
+            expected_files=["src/other.py"],
+            allow_overlap=True,
+        )
+        assert res.allowed is False
+        assert "feat/existing-alpha" in res.reason or "existing-alpha" in res.reason
+        assert not (repo / ".edge" / "slices" / "brand-new-id.json").exists()
+    else:
+        # Duplicate --issue via CLI with --allow-overlap MUST still exit 1
+        rc, out, err = _run_cli(
+            [
+                "start-slice", str(repo),
+                "--name", "brand-new-issue-dup",
+                "--issue", "88",
+                "--expected-files", "src/other.py",
+                "--allow-overlap",
+                "--offline",
+            ],
+            capsys,
+        )
+        assert rc == 1
+        assert "88" in f"{out}\n{err}" or "existing-alpha" in f"{out}\n{err}"
+        assert not (repo / ".edge" / "slices" / "brand-new-issue-dup.json").exists()
+
+    assert existing_file.read_bytes() == existing_before
+
+
+@pytest.mark.parametrize("existing_state", [CycleState.SURGERY, CycleState.PAUSED, CycleState.AWAITING_MERGE])
+def test_s2_file_overlap_guard_denies_normalized_intersections_including_paused_and_awaiting_merge(
+    existing_state: CycleState,
+    tmp_path: Path,
+) -> None:
+    """Normalized expected_files/target_file intersection denies across running, PAUSED, and AWAITING_MERGE slices."""
+    from tools.brigade import slice_guards
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    t_existing = _make_ticket(
+        "owner-alpha",
+        target_file="src/billing/invoice.py",
+        issue_number=71,
+    )
+    t_existing.expected_files = ["./src/billing/invoice.py", "src/billing/tax.py"]
+    _seed_slice_file(repo, "owner-alpha", t_existing, current_state=existing_state)
+
+    # Windows backslash / leading ./ normalization still catches overlap
+    res_exp = slice_guards.admit_and_claim_slice(
+        repo,
+        "challenger-exp",
+        branch_name="feat/challenger-exp",
+        expected_files=[r"src\billing\tax.py", "src/unrelated.py"],
+        allow_overlap=False,
+    )
+    assert res_exp.allowed is False
+    assert "owner-alpha" in res_exp.reason
+    assert "src/billing/tax.py" in res_exp.reason
+    assert not (repo / ".edge" / "slices" / "challenger-exp.json").exists()
+
+    # Overlap via target_file alone also denied
+    res_target = slice_guards.admit_and_claim_slice(
+        repo,
+        "challenger-tgt",
+        branch_name="feat/challenger-tgt",
+        target_file="./src/billing/invoice.py",
+        expected_files=[],
+        allow_overlap=False,
+    )
+    assert res_target.allowed is False
+    assert "owner-alpha" in res_target.reason
+    assert "src/billing/invoice.py" in res_target.reason
+    assert not (repo / ".edge" / "slices" / "challenger-tgt.json").exists()
+
+
+def test_s2_file_overlap_guard_allows_when_allow_overlap_flag_passed_via_cli_and_fsm(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CLI --allow-overlap parses cleanly, denies without flag (exit 1), and allows with flag (exit 0)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    parser = build_parser()
+    parsed_default = parser.parse_args(["start-slice", str(repo), "--name", "s1"])
+    assert getattr(parsed_default, "allow_overlap", None) is False
+    parsed_allow = parser.parse_args(["start-slice", str(repo), "--name", "s1", "--allow-overlap"])
+    assert parsed_allow.allow_overlap is True
+
+    t_existing = _make_ticket("alpha-owner", target_file="src/shared.py")
+    t_existing.expected_files = ["src/shared.py"]
+    _seed_slice_file(repo, "alpha-owner", t_existing, current_state=CycleState.SURGERY)
+
+    # Without --allow-overlap -> exit 1
+    rc_deny, out_deny, err_deny = _run_cli(
+        [
+            "start-slice", str(repo),
+            "--name", "beta-overlap",
+            "--expected-files", "src/shared.py",
+            "--offline",
+        ],
+        capsys,
+    )
+    assert rc_deny == 1
+    assert "alpha-owner" in f"{out_deny}\n{err_deny}"
+    assert "src/shared.py" in f"{out_deny}\n{err_deny}"
+    assert not (repo / ".edge" / "slices" / "beta-overlap.json").exists()
+
+    # With --allow-overlap -> exit 0 and slice file created
+    rc_ok, _, _ = _run_cli(
+        [
+            "start-slice", str(repo),
+            "--name", "beta-overlap",
+            "--expected-files", "src/shared.py",
+            "--allow-overlap",
+            "--offline",
+        ],
+        capsys,
+    )
+    assert rc_ok == 0
+    assert (repo / ".edge" / "slices" / "beta-overlap.json").is_file()
+
+
+def test_s2_mode_c_warning_emitted_when_empty_scope_with_other_active_slice_without_fabricating_files(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Mode C: empty expected_files & target_file alongside another active slice warns and never fabricates files."""
+    from tools.brigade import slice_guards
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    _seed_slice_file(repo, "alpha-active", _make_ticket("alpha-active", target_file="src/a.py"), current_state=CycleState.SURGERY)
+
+    # Direct guard contract
+    res = slice_guards.admit_and_claim_slice(
+        repo,
+        "mode-c-direct",
+        branch_name="feat/mode-c-direct",
+        expected_files=[],
+        target_file="",
+    )
+    assert res.allowed is True
+    assert len(res.warnings) >= 1
+    assert any("warn" in w.lower() or "expected" in w.lower() or "overlap" in w.lower() for w in res.warnings)
+    slice_guards.release_slice_claim(res.claim_path)
+
+    # End-to-end CLI start-slice emits warning and preserves ticket.expected_files == []
+    rc, out, err = _run_cli(
+        ["start-slice", str(repo), "--name", "mode-c-cli", "--offline"],
+        capsys,
+    )
+    assert rc == 0
+    combined = f"{out}\n{err}".lower()
+    assert "warn" in combined or "overlap" in combined
+    created = BrigadeFSM(repo, slice_id="mode-c-cli")
+    assert created.state.active_ticket is not None
+    assert created.state.active_ticket.expected_files == []
+    assert created.state.active_ticket.target_file == ""
+
+
+def test_s2_atomic_o_excl_claim_prevents_toctou_race_under_admission_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative test (Idempotency / TOCTOU): O_CREAT|O_EXCL claim under admission.lock allows exactly 1 winner."""
+    from tools.brigade import slice_guards
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    # 1. Pre-existing raw file on disk resists O_EXCL overwrite even if unreadable/unparsed
+    stray = repo / ".edge" / "slices" / "stray-claim.json"
+    stray.parent.mkdir(parents=True, exist_ok=True)
+    stray.write_text('{"placeholder": true}\n', encoding="utf-8")
+    stray_before = stray.read_bytes()
+    res_stray = slice_guards.admit_and_claim_slice(
+        repo, "stray-claim", branch_name="feat/stray-claim", expected_files=["src/x.py"]
+    )
+    assert res_stray.allowed is False
+    assert stray.read_bytes() == stray_before
+
+    # 2. Concurrent threads racing for the exact same slice_id -> strictly 1 winner
+    def _race_same(_idx: int) -> bool:
+        r = slice_guards.admit_and_claim_slice(
+            repo, "race-same", branch_name="feat/race-same", expected_files=["src/r.py"]
+        )
+        return r.allowed
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(_race_same, range(6)))
+    assert outcomes.count(True) == 1
+    assert outcomes.count(False) == 5
+    assert not slice_guards.admission_lock_path(repo).exists()
+
+    # 3. Concurrent threads racing for the last cap slot (cap=2, 1 already active) -> strictly 1 winner
+    monkeypatch.setenv("EDGE_MAX_ACTIVE_SLICES", "2")
+    slice_guards.release_slice_claim(repo / ".edge" / "slices" / "race-same.json")
+    stray.unlink()
+    _seed_slice_file(repo, "slot-1", _make_ticket("slot-1", target_file="src/s1.py"), current_state=CycleState.SURGERY)
+
+    def _race_cap(idx: int) -> bool:
+        r = slice_guards.admit_and_claim_slice(
+            repo,
+            f"slot-challenger-{idx}",
+            branch_name=f"feat/slot-challenger-{idx}",
+            expected_files=[f"src/c{idx}.py"],
+        )
+        return r.allowed
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        cap_outcomes = list(pool.map(_race_cap, range(5)))
+    assert cap_outcomes.count(True) == 1
+    assert cap_outcomes.count(False) == 4
+    assert not slice_guards.admission_lock_path(repo).exists()
+
+
+def test_s2_worktree_lease_failure_unlinks_claimed_slice_rollback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative test (Failure Rollback): failed worktree lease unlinks O_EXCL claimed slice leaving zero zombies."""
+    from tools.brigade import slice_guards
+    from tools.brigade.fsm_ops import slice_start as slice_start_mod
+
+    repo = _init_git_repo(tmp_path / "repo", branch="main")
+    _seed_brigade_json(repo, base_branch="main")
+
+    monkeypatch.setattr(slice_start_mod, "should_lease_worktree", lambda _repo: True)
+    seen_claim_during_lease: List[bool] = []
+
+    def _failing_acquire_worktree(*args: Any, **kwargs: Any) -> Tuple[bool, str, str]:
+        seen_claim_during_lease.append((repo / ".edge" / "slices" / "zombie-check.json").is_file())
+        return False, "", "simulated pool exhausted"
+
+    monkeypatch.setattr(brigade_fsm_mod, "acquire_worktree", _failing_acquire_worktree)
+
+    fsm = BrigadeFSM(repo, auto_resolve=False)
+    ok, ticket, msg = fsm.start_slice(
+        name="zombie-check",
+        track="feature",
+        expected_files=["src/z.py"],
+        auto_lease_worktree=True,
+        offline=True,
+    )
+    assert ok is False
+    assert ticket is None
+    assert "pool exhausted" in msg
+    assert seen_claim_during_lease == [True], "Slice file must be claimed BEFORE worktree lease starts"
+    assert not (repo / ".edge" / "slices" / "zombie-check.json").exists(), "Failed worktree lease must unlink claimed slice"
+    assert not slice_guards.admission_lock_path(repo).exists()
+
+
+# ---------------------------------------------------------------------------
+# 10. Slice 2: Preserve PAUSED Slices (H7)
+# ---------------------------------------------------------------------------
+
+
+def test_s2_starting_new_slice_from_auto_resolved_paused_fsm_preserves_paused_slice_and_checkpoint(
+    tmp_path: Path,
+) -> None:
+    """Starting Slice B from an FSM auto-resolved to PAUSED Slice A preserves A and rejects overwriting A (H7)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    fsm_a = BrigadeFSM(repo, auto_resolve=False)
+    ok_a, _, _ = fsm_a.start_slice(
+        name="paused-alpha", track="feature", expected_files=["src/a.py"], auto_lease_worktree=False, offline=True
+    )
+    assert ok_a
+    fsm_a.pause(reason="HUMAN_PAUSE")
+
+    alpha_slice = repo / ".edge" / "slices" / "paused-alpha.json"
+    alpha_cp = repo / ".edge" / "slices" / "paused-alpha.checkpoint.json"
+    assert alpha_slice.is_file() and alpha_cp.is_file()
+    alpha_slice_before = alpha_slice.read_bytes()
+    alpha_cp_before = alpha_cp.read_bytes()
+
+    # Auto-resolved FSM binds to paused-alpha; re-starting same name must be DENIED without wiping paused work
+    fsm_auto = BrigadeFSM(repo)
+    assert fsm_auto.slice_id == "paused-alpha"
+    ok_dup, _, _ = fsm_auto.start_slice(
+        name="paused-alpha", track="feature", expected_files=["src/a2.py"], auto_lease_worktree=False, offline=True
+    )
+    assert ok_dup is False
+    assert alpha_slice.read_bytes() == alpha_slice_before
+    assert alpha_cp.read_bytes() == alpha_cp_before
+
+    # Starting distinct slice beta from that FSM must preserve paused-alpha + its checkpoint cleanly
+    ok_b, ticket_b, _ = fsm_auto.start_slice(
+        name="fresh-beta", track="feature", expected_files=["src/b.py"], auto_lease_worktree=False, offline=True
+    )
+    assert ok_b is True and ticket_b is not None
+    assert alpha_slice.read_bytes() == alpha_slice_before
+    assert alpha_cp.read_bytes() == alpha_cp_before
+    assert (repo / ".edge" / "slices" / "fresh-beta.json").is_file()
+    assert fsm_auto.checkpoint_file.resolve() == (repo / ".edge" / "slices" / "fresh-beta.checkpoint.json").resolve()
+
+
+# ---------------------------------------------------------------------------
+# 11. Slice 2: brigade triage Owned-Target Skip & Multi-Slice Creation
+# ---------------------------------------------------------------------------
+
+
+def test_s2_triage_skips_ledger_items_owned_by_active_slices_and_persists_new_slice_file(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """brigade triage works with >=2 active slices, skips owned target_file items, and persists new .edge/slices/ file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    (repo / "src" / "actions").mkdir(parents=True)
+    (repo / "src" / "actions" / "customers.ts").write_text("export const a = 1;\n", encoding="utf-8")
+    (repo / "src" / "actions" / "bookings.ts").write_text("export const b = 2;\n", encoding="utf-8")
+
+    # Two already-active slices: alpha owns customers.ts, gamma owns payments.ts
+    alpha_file = _seed_slice_file(
+        repo, "alpha-cust", _make_ticket("alpha-cust", target_file="src/actions/customers.ts"), current_state=CycleState.SURGERY
+    )
+    gamma_file = _seed_slice_file(
+        repo, "gamma-pay", _make_ticket("gamma-pay", target_file="src/actions/payments.ts"), current_state=CycleState.REVIEW
+    )
+    alpha_before = alpha_file.read_bytes()
+    gamma_before = gamma_file.read_bytes()
+
+    # CRITICAL item on customers.ts (owned) + WARNING item on bookings.ts (unowned)
+    _seed_core_ledger(
+        repo,
+        [
+            _make_ledger_item("src/actions/customers.ts", rule_id="RULE-DB-LEAK", severity="CRITICAL", line_number=10),
+            _make_ledger_item("src/actions/bookings.ts", rule_id="RULE-MAX-CC", severity="WARNING", line_number=25),
+        ],
+    )
+
+    rc, out, _ = _run_cli(["triage", str(repo), "--track", "core"], capsys)
+    assert rc == 0
+    assert "bookings.ts" in out
+    assert "customers.ts" not in out
+
+    # Existing slices untouched, brigade.json still IDLE, 3rd slice created in .edge/slices/
+    assert alpha_file.read_bytes() == alpha_before
+    assert gamma_file.read_bytes() == gamma_before
+    brigade_raw = json.loads((repo / ".edge" / "brigade.json").read_text(encoding="utf-8"))
+    assert brigade_raw["current_state"] == "IDLE"
+    assert brigade_raw["active_ticket"] is None
+
+    from tools.brigade import slice_store
+
+    slices = slice_store.list_active_slices(repo)
+    assert len(slices) == 3
+    triaged = [s for s in slices if s["slice_id"] not in ("alpha-cust", "gamma-pay")]
+    assert len(triaged) == 1
+    assert triaged[0]["current_state"] == "TRIAGE"
+    assert triaged[0]["active_ticket"]["target_file"] == "src/actions/bookings.ts"
+
+
+def test_s2_triage_skips_item_matching_active_slice_ticket_id_and_exits_1_when_all_owned(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """triage skips items whose generated ticket_id is already owned and exits 1 when no unowned items remain."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    (repo / "src").mkdir()
+    (repo / "src" / "orders.ts").write_text("export const o = 1;\n", encoding="utf-8")
+
+    owned_tid = Ticket.generate_id("core", "orders", "RULE-DB-LEAK", 42)
+    _seed_slice_file(
+        repo,
+        "owned-by-tid",
+        _make_ticket("owned-by-tid", ticket_id=owned_tid, target_file="src/other_path.ts"),
+        current_state=CycleState.SURGERY,
+    )
+    _seed_core_ledger(
+        repo,
+        [_make_ledger_item("src/orders.ts", rule_id="RULE-DB-LEAK", severity="CRITICAL", line_number=42)],
+    )
+
+    rc, _, _ = _run_cli(["triage", str(repo), "--track", "core"], capsys)
+    assert rc == 1
+    from tools.brigade import slice_store
+
+    assert [s["slice_id"] for s in slice_store.list_active_slices(repo)] == ["owned-by-tid"]
+
+
+def test_s2_triage_enforces_max_active_slices_cap_and_excludes_paused_slices(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """triage enforces max_active_slices cap via admission guard and admits once a running slice is PAUSED."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+    monkeypatch.setenv("EDGE_MAX_ACTIVE_SLICES", "2")
+    (repo / "src").mkdir()
+    (repo / "src" / "invoices.ts").write_text("export const i = 1;\n", encoding="utf-8")
+
+    _seed_slice_file(repo, "run-a", _make_ticket("run-a", target_file="src/a.ts"), current_state=CycleState.SURGERY)
+    _seed_slice_file(repo, "run-b", _make_ticket("run-b", target_file="src/b.ts"), current_state=CycleState.VERIFY)
+    _seed_core_ledger(repo, [_make_ledger_item("src/invoices.ts", rule_id="RULE-MAX-CC", line_number=7)])
+
+    # Cap reached (2/2 running) -> denied (exit 1)
+    rc_cap, _, _ = _run_cli(["triage", str(repo), "--track", "core"], capsys)
+    assert rc_cap == 1
+    from tools.brigade import slice_store
+
+    assert len(slice_store.list_active_slices(repo)) == 2
+
+    # Pause run-b (now 1 running < cap 2) -> triage succeeds!
+    BrigadeFSM(repo, slice_id="run-b").pause(reason="MANUAL_PAUSE")
+    rc_ok, out_ok, _ = _run_cli(["triage", str(repo), "--track", "core"], capsys)
+    assert rc_ok == 0
+    assert "invoices.ts" in out_ok
+    assert len(slice_store.list_active_slices(repo)) == 3
+
+
+# ---------------------------------------------------------------------------
+# 12. Slice 2: Explicit base_branch Worktree Fork (worktree.py & worktree_git.py)
+# ---------------------------------------------------------------------------
+
+
+def test_s2_acquire_git_worktree_forks_from_explicit_base_branch_in_real_git_repo(tmp_path: Path) -> None:
+    """acquire_git_worktree(..., base_branch='development') forks from development even when primary HEAD differs."""
+    from tools.brigade import worktree_git
+
+    repo = _init_git_repo(tmp_path / "primary", branch="development")
+    (repo / "dev_marker.txt").write_text("from development\n", encoding="utf-8")
+    _git(repo, "add", "dev_marker.txt")
+    _git(repo, "commit", "--no-gpg-sign", "-m", "feat: dev baseline")
+    dev_sha = _git(repo, "rev-parse", "development")
+
+    # Switch primary checkout to a diverged branch so HEAD != development
+    _git(repo, "checkout", "-b", "other-primary-work")
+    (repo / "other_only.txt").write_text("not in development\n", encoding="utf-8")
+    _git(repo, "add", "other_only.txt")
+    _git(repo, "commit", "--no-gpg-sign", "-m", "chore: other branch commit")
+    other_sha = _git(repo, "rev-parse", "HEAD")
+    assert other_sha != dev_sha
+
+    ok, wt_path_str, err = worktree_git.acquire_git_worktree(
+        repo, "feat/forked-from-dev", base_branch="development"
+    )
+    assert ok is True, f"acquire_git_worktree failed: {err}"
+    wt = Path(wt_path_str)
+    assert wt.is_dir()
+    assert _git(wt, "rev-parse", "HEAD") == dev_sha
+    assert (wt / "dev_marker.txt").is_file()
+    assert not (wt / "other_only.txt").exists()
+
+    # Negative validation: invalid/nonexistent base_branch fails cleanly
+    ok_bad, wt_bad, err_bad = worktree_git.acquire_git_worktree(
+        repo, "feat/from-missing-base", base_branch="no-such-base-branch"
+    )
+    assert ok_bad is False
+    assert wt_bad == ""
+    assert err_bad
+
+
+def test_s2_acquire_git_worktree_passes_base_branch_to_git_worktree_add_runner(tmp_path: Path) -> None:
+    """Mocked runner asserts exact git worktree add -b <branch> <wt> <base_branch> argument ordering."""
+    from tools.brigade import worktree_git
+
+    repo = tmp_path / "fake_repo"
+    (repo / ".git").mkdir(parents=True)
+    recorded_cmds: List[List[str]] = []
+
+    def _spy_runner(cmd: List[str], cwd: Optional[Path] = None, timeout: int = 60) -> Tuple[int, str, str]:
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["git", "show-ref", "--verify"]:
+            return 1, "", ""  # branch does not exist yet
+        if cmd[:3] == ["git", "worktree", "add"]:
+            Path(cmd[5]).mkdir(parents=True, exist_ok=True)
+            return 0, "", ""
+        return 0, "", ""
+
+    ok, _, err = worktree_git.acquire_git_worktree(
+        repo,
+        "feat/explicit-base",
+        base_branch="development",
+        runner=_spy_runner,
+    )
+    assert ok is True, f"acquire_git_worktree failed: {err}"
+    add_cmds = [c for c in recorded_cmds if c[:3] == ["git", "worktree", "add"]]
+    assert len(add_cmds) == 1
+    assert add_cmds[0][:5] == ["git", "worktree", "add", "-b", "feat/explicit-base"]
+    assert add_cmds[0][-1] == "development"
+
+
+def test_s2_acquire_worktree_forwards_base_branch_to_treehouse_and_git_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """acquire_worktree forwards base_branch to Treehouse (--base), Treehouse->git fallback, and native git mode."""
+    from tools.brigade import worktree as wt_mod
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # 1. Treehouse primary receives --base development
+    th_cmds: List[List[str]] = []
+    monkeypatch.setenv("EDGE_WORKTREE_BACKEND", "auto")
+    monkeypatch.setattr(wt_mod, "is_treehouse_installed", lambda: True)
+
+    def _fake_th_ok(cmd: List[str], cwd: Optional[Path] = None, timeout: int = 60) -> Tuple[int, str, str]:
+        th_cmds.append(list(cmd))
+        return 0, json.dumps({"path": str(tmp_path / "th-slot-1")}), ""
+
+    monkeypatch.setattr(wt_mod, "run_command", _fake_th_ok)
+    ok_th, path_th, _ = wt_mod.acquire_worktree(
+        repo, "feat/th-slice", lease_holder="brigade-test", base_branch="development"
+    )
+    assert ok_th is True
+    assert path_th == str(tmp_path / "th-slot-1")
+    assert th_cmds and "--base" in th_cmds[0]
+    base_idx = th_cmds[0].index("--base")
+    assert th_cmds[0][base_idx + 1] == "development"
+
+    # 2. Treehouse failure falls back to acquire_git_worktree forwarding base_branch
+    git_calls: List[Dict[str, Any]] = []
+    monkeypatch.setattr(wt_mod, "run_command", lambda *a, **kw: (1, "", "pool full"))
+
+    def _spy_git_acquire(repo_path: Path, branch_name: str, timeout: int = 60, **kwargs: Any) -> Tuple[bool, str, str]:
+        git_calls.append({"branch_name": branch_name, **kwargs})
+        return True, str(tmp_path / "git-fallback-wt"), ""
+
+    monkeypatch.setattr(wt_mod, "acquire_git_worktree", _spy_git_acquire)
+    ok_fb, _, _ = wt_mod.acquire_worktree(repo, "feat/fb-slice", base_branch="development")
+    assert ok_fb is True
+    assert git_calls and git_calls[-1].get("base_branch") == "development"
+
+    # 3. Explicit EDGE_WORKTREE_BACKEND=git forwards base_branch directly
+    monkeypatch.setenv("EDGE_WORKTREE_BACKEND", "git")
+    ok_git, _, _ = wt_mod.acquire_worktree(repo, "feat/git-direct", base_branch="main")
+    assert ok_git is True
+    assert git_calls[-1].get("base_branch") == "main"
+
+
+def test_s2_start_slice_forwards_fsm_base_branch_to_acquire_worktree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BrigadeFSM.start_slice forwards self.state.base_branch when leasing an isolated worktree."""
+    from tools.brigade.fsm_ops import slice_start as slice_start_mod
+
+    repo = _init_git_repo(tmp_path / "repo", branch="development")
+    _seed_brigade_json(repo, base_branch="development")
+
+    monkeypatch.setattr(slice_start_mod, "should_lease_worktree", lambda _r: True)
+    seen_kwargs: List[Dict[str, Any]] = []
+
+    def _spy_acquire(*args: Any, **kwargs: Any) -> Tuple[bool, str, str]:
+        seen_kwargs.append(dict(kwargs))
+        return True, str(tmp_path / "leased-slot"), ""
+
+    monkeypatch.setattr(brigade_fsm_mod, "acquire_worktree", _spy_acquire)
+
+    fsm = BrigadeFSM(repo, auto_resolve=False)
+    ok, ticket, msg = fsm.start_slice(
+        name="base-fwd",
+        track="feature",
+        expected_files=["src/bf.py"],
+        auto_lease_worktree=True,
+        offline=True,
+    )
+    assert ok is True, f"start_slice failed: {msg}"
+    assert ticket is not None
+    assert seen_kwargs and seen_kwargs[0].get("base_branch") == "development"
+
+
+# ---------------------------------------------------------------------------
+# 13. Slice 2: S1 Examiner Advisory Hygiene (.checkpoint.json.bak & cmd_stations)
+# ---------------------------------------------------------------------------
+
+
+def test_s2_finalize_slice_record_also_unlinks_checkpoint_bak_after_pause_resume(tmp_path: Path) -> None:
+    """finalize_slice_record unlinks <slice>.checkpoint.json.bak left behind after pause -> resume."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_brigade_json(repo, base_branch="main")
+
+    fsm = BrigadeFSM(repo, auto_resolve=False)
+    ok, _, _ = fsm.start_slice(name="bak-clean", track="feature", auto_lease_worktree=False, offline=True)
+    assert ok
+
+    fsm.pause(reason="CONTEXT_LIMIT")
+    assert (repo / ".edge" / "slices" / "bak-clean.checkpoint.json").is_file()
+
+    ok_res, _, _ = fsm.resume()
+    assert ok_res is True
+    bak_file = repo / ".edge" / "slices" / "bak-clean.checkpoint.json.bak"
+    assert bak_file.is_file(), "resume() archives checkpoint to .checkpoint.json.bak"
+
+    # Terminal cleanup via abort (which calls finalize_slice_record) removes .json, .checkpoint.json, AND .bak
+    fsm.abort(reason="cleanup bak test")
+    assert not (repo / ".edge" / "slices" / "bak-clean.json").exists()
+    assert not (repo / ".edge" / "slices" / "bak-clean.checkpoint.json").exists()
+    assert not bak_file.exists(), "finalize_slice_record must unlink <slice>.checkpoint.json.bak"
+
+
+def test_s2_cmd_stations_from_worktree_anchors_to_primary_repo_root(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """brigade stations <worktree> resolves primary repo root and displays shared stations."""
+    primary = _init_git_repo(tmp_path / "primary", branch="main")
+    worktree = tmp_path / "leased-wt"
+    _git(primary, "worktree", "add", str(worktree), "-b", "feat/stations-wt")
+    _seed_brigade_json(
+        primary,
+        base_branch="main",
+        stations={"coder": Station(role="coder", conversation_id="cid-wt-coder-999", name="Coder Station").to_dict()},
+    )
+    assert not (worktree / ".edge" / "brigade.json").exists()
+
+    rc, out, _ = _run_cli(["stations", str(worktree)], capsys)
+    assert rc == 0
+    assert "cid-wt-coder-999" in out
+    assert "CODER" in out
