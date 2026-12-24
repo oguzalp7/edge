@@ -95,8 +95,23 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _ensure_utf8_stdio() -> None:
+    """Reconfigure stdio streams to UTF-8 on Windows to prevent legacy codepage crashes."""
+    if sys.platform != "win32":
+        return
+    for stream_name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main() -> None:
     """CLI entrypoint invoked by Antigravity hooks.json."""
+    _ensure_utf8_stdio()
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre_tool"
     try:
         raw_input = sys.stdin.read()
@@ -109,7 +124,10 @@ def main() -> None:
         result = handle_post_tool(payload)
     else:
         result = handle_pre_tool(payload)
-    print(json.dumps(result, ensure_ascii=False))
+    try:
+        print(json.dumps(result, ensure_ascii=False))
+    except UnicodeEncodeError:
+        print(json.dumps(result, ensure_ascii=True))
 
 
 if __name__ == "__main__":

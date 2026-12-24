@@ -9,6 +9,7 @@ import sys
 from typing import List, Optional, Set, Union
 
 try:
+    from ..common.console import setup_utf8_console
     from .runner import (
         MutantOutcome,
         MutationSummary,
@@ -25,6 +26,7 @@ except (ImportError, ValueError):
     parent = Path(__file__).resolve().parent.parent.parent
     if str(parent) not in sys.path:
         sys.path.insert(0, str(parent))
+    from tools.common.console import setup_utf8_console
     from tools.mutator.runner import (
         MutantOutcome,
         MutationSummary,
@@ -152,6 +154,7 @@ def _prepare_cli_context(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    setup_utf8_console()
     args = _build_parser().parse_args(argv)
     repo_root, target_path, is_recursive, err_rc = _prepare_cli_context(args)
     if err_rc != 0 or repo_root is None:
