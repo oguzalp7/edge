@@ -4,7 +4,7 @@ Unit tests for Edge Common utilities (paths, console, runner).
 
 import unittest
 from unittest.mock import patch, MagicMock
-from pathlib import Path, PosixPath
+from pathlib import Path
 import os
 import shlex
 import shutil
@@ -16,6 +16,8 @@ import tempfile
 root_dir = Path(__file__).resolve().parent.parent
 if str(root_dir) not in sys.path:
     sys.path.insert(0, str(root_dir))
+
+_HOST_PATH = type(Path())
 
 from tools.common import env as env_mod
 from tools.common import paths as paths_mod
@@ -74,7 +76,7 @@ class TestCommonPaths(unittest.TestCase):
 
         # Multi-drive /mnt/<letter>/... normalization under Windows
         with patch.object(paths_mod.os, "name", "nt"), \
-             patch.object(paths_mod, "Path", PosixPath):
+             patch.object(paths_mod, "Path", _HOST_PATH):
             norm_d = normalize_target_path("/mnt/d/nonexistent_work_dir/project")
             self.assertEqual(str(norm_d).replace("\\", "/").lower(), "d:/nonexistent_work_dir/project")
 
@@ -142,7 +144,7 @@ class TestCommonRunner(unittest.TestCase):
         # 1. Empty distro omits -d flag
         with patch.dict(os.environ, {"EDGE_WSL_DISTRO": ""}, clear=False), \
              patch.object(runner.os, "name", "nt"), \
-             patch.object(runner, "Path", PosixPath), \
+             patch.object(runner, "Path", _HOST_PATH), \
              patch.object(runner, "WSL_DISTRO", "", create=True), \
              patch.object(paths_mod, "WSL_DISTRO", "", create=True), \
              patch.object(env_mod, "get_wsl_distro", return_value=""), \
@@ -158,7 +160,7 @@ class TestCommonRunner(unittest.TestCase):
         # 2. Explicit distro includes -d <distro>
         with patch.dict(os.environ, {"EDGE_WSL_DISTRO": "Debian"}, clear=False), \
              patch.object(runner.os, "name", "nt"), \
-             patch.object(runner, "Path", PosixPath), \
+             patch.object(runner, "Path", _HOST_PATH), \
              patch.object(runner, "WSL_DISTRO", "Debian", create=True), \
              patch.object(paths_mod, "WSL_DISTRO", "Debian", create=True), \
              patch.object(env_mod, "get_wsl_distro", return_value="Debian"), \

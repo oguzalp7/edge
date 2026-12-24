@@ -358,6 +358,13 @@ def test_root_readme_smoke_verified_cross_os_guides_and_fallback_matrix() -> Non
     ):
         assert token in low, f"README.md missing Slice 3 smoke-verified token {token!r}"
 
+    assert "astral-sh.uv" in text, "README.md must use lowercase winget ID 'astral-sh.uv'"
+    assert "Astral-sh.uv" not in text, "README.md must not use mis-cased winget ID 'Astral-sh.uv'"
+    assert re.search(
+        r"uv\s+run\b[^\n`]*--with\s+pyyaml[^\n`]*\bpytest\b",
+        text,
+    ), "README.md must document '--with pyyaml' in the `uv run` pytest command"
+
 
 def test_slice3_ontology_alignment_and_ast_symbol_binding() -> None:
     from tools.drift.models import matches_tracked_paths, parse_canonical_domain_doc, parse_context_glossary

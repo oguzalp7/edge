@@ -22,7 +22,7 @@ winget install -e --id Git.Git
 winget install -e --id Python.Python.3.12
 winget install -e --id GitHub.cli
 winget install -e --id OpenJS.NodeJS.LTS
-winget install -e --id Astral-sh.uv
+winget install -e --id astral-sh.uv
 npm i -g lavish-axi
 
 git clone https://github.com/<org>/edge.git
@@ -39,6 +39,8 @@ pip install -e .
 ```
 
 *(Optional WSL2 bridge: `wsl --install` if your target repositories live inside WSL2; Edge auto-detects WSL2 without requiring a hardcoded distro.)*
+
+*(PowerShell note: if `npm`/`npx` is blocked by default PowerShell execution policy on fresh Windows, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Also note that `edge-doctor` is a CLI entrypoint—run `edge-doctor` or `.\bin\edge-doctor.cmd`, not `edge doctor`.)*
 
 ### macOS (via `brew`)
 
@@ -61,7 +63,7 @@ python3 tools/doctor/cli.py --init
 uv tool install -e .
 ```
 
-> **Note for `uv` Users:** Use `uv run --no-project ...` for standalone script or test invocations; `pyproject.toml` also sets `[tool.uv] managed = false` so `uv run --with pytest pytest -q` creates zero `.venv/` or `uv.lock` artifacts in the repository.
+> **Note for `uv` Users:** Use `uv run --no-project ...` for standalone script or test invocations; `pyproject.toml` also sets `[tool.uv] managed = false` so `uv run --with pytest --with pyyaml pytest -q` (with `pyyaml` for tracker/receipt YAML tests) creates zero `.venv/` or `uv.lock` artifacts in the repository.
 
 ---
 
