@@ -39,6 +39,42 @@ class TestGnhfShim(unittest.TestCase):
         os.environ.update(self.orig_env)
         self.temp_dir.cleanup()
 
+    def _create_mock_real_agy(self, log_file: Path, exit_code: int = 0) -> Path:
+        if os.name == "nt":
+            recorder_py = self.temp_path / "_record_args.py"
+            recorder_py.write_text(
+                "import sys\n"
+                "with open(sys.argv[1], 'a', encoding='utf-8') as f:\n"
+                "    f.write(' '.join(sys.argv[2:]) + '\\n')\n",
+                encoding="utf-8",
+            )
+            mock_real_agy = self.temp_path / "real_agy.cmd"
+            with open(mock_real_agy, "w", encoding="utf-8", newline="\r\n") as f:
+                f.write(f'@echo off\n"{sys.executable}" "{recorder_py}" "{log_file}" %*\nexit /b {exit_code}\n')
+            return mock_real_agy
+
+        mock_real_agy = self.temp_path / "real_agy_bin"
+        with open(mock_real_agy, "w", encoding="utf-8") as f:
+            f.write(f"#!/usr/bin/env bash\necho \"$@\" >> '{log_file}'\nexit {exit_code}\n")
+        mock_real_agy.chmod(0o755)
+        return mock_real_agy
+
+    def _run_shim(self, shim_dir: Path, bin_name: str, extra_args: list) -> subprocess.CompletedProcess:
+        if os.name == "nt":
+            shim_cmd = Path(shim_dir) / f"{bin_name}.cmd"
+            self.assertTrue(
+                shim_cmd.is_file(),
+                f"Windows shim '{bin_name}.cmd' must exist in shim dir",
+            )
+            return subprocess.run(
+                ["cmd", "/c", str(shim_cmd), *extra_args],
+                capture_output=True,
+                text=True,
+            )
+
+        shim_script = Path(shim_dir) / bin_name
+        return subprocess.run([str(shim_script), *extra_args], capture_output=True, text=True)
+
     def test_create_agy_shim_lifecycle_and_path_injection(self):
         from tools.gnhf.shim import create_agy_shim
 
@@ -46,9 +82,25 @@ class TestGnhfShim(unittest.TestCase):
         with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
             shim_path = Path(shim_dir)
             self.assertTrue(shim_path.is_dir(), "Shim directory must exist during context")
-            agy_script = shim_path / "agy"
-            self.assertTrue(agy_script.is_file(), "Executable agy wrapper must exist in shim dir")
-            self.assertTrue(os.access(str(agy_script), os.X_OK), "agy wrapper must be executable (0755 or 0700)")
+            if os.name == "nt":
+                agy_script = shim_path / "agy.cmd"
+                antigravity_script = shim_path / "antigravity.cmd"
+                self.assertTrue(agy_script.is_file(), "Executable agy.cmd wrapper must exist in shim dir")
+                self.assertTrue(
+                    antigravity_script.is_file(),
+                    "Executable antigravity.cmd wrapper must exist in shim dir",
+                )
+                resolved_agy = shutil.which("agy")
+                self.assertIsNotNone(resolved_agy, "shutil.which('agy') must resolve shim on Windows")
+                self.assertEqual(
+                    Path(resolved_agy).resolve(),
+                    agy_script.resolve(),
+                    "shutil.which('agy') must resolve to agy.cmd in shim dir",
+                )
+            else:
+                agy_script = shim_path / "agy"
+                self.assertTrue(agy_script.is_file(), "Executable agy wrapper must exist in shim dir")
+                self.assertTrue(os.access(str(agy_script), os.X_OK), "agy wrapper must be executable (0755 or 0700)")
 
             # PATH must have shim_dir as the very first entry
             current_path_entries = os.environ.get("PATH", "").split(os.pathsep)
@@ -78,17 +130,13 @@ class TestGnhfShim(unittest.TestCase):
 
         # Create a mock real_agy executable that records received arguments
         log_file = self.temp_path / "real_agy_calls.log"
-        mock_real_agy = self.temp_path / "real_agy_bin"
-        with open(mock_real_agy, "w", encoding="utf-8") as f:
-            f.write(f"#!/usr/bin/env bash\necho \"$@\" >> '{log_file}'\n")
-        mock_real_agy.chmod(0o755)
+        mock_real_agy = self._create_mock_real_agy(log_file)
 
         with patch("shutil.which", return_value=str(mock_real_agy)):
             with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
-                agy_script = Path(shim_dir) / "agy"
                 # Call shim without --model
-                res = subprocess.run([str(agy_script), "run", "--prompt", "test prompt"], capture_output=True, text=True)
-                self.assertEqual(res.returncode, 0)
+                res = self._run_shim(Path(shim_dir), "agy", ["run", "--prompt", "test prompt"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
 
         with open(log_file, "r", encoding="utf-8") as f:
             calls = f.read()
@@ -99,46 +147,54 @@ class TestGnhfShim(unittest.TestCase):
         from tools.gnhf.shim import create_agy_shim
 
         log_file = self.temp_path / "real_agy_calls.log"
-        mock_real_agy = self.temp_path / "real_agy_bin"
-        with open(mock_real_agy, "w", encoding="utf-8") as f:
-            f.write(f"#!/usr/bin/env bash\necho \"$@\" >> '{log_file}'\n")
-        mock_real_agy.chmod(0o755)
+        mock_real_agy = self._create_mock_real_agy(log_file)
 
         with patch("shutil.which", return_value=str(mock_real_agy)):
             with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
-                agy_script = Path(shim_dir) / "agy"
                 # Call shim with explicit --model custom-model
-                res = subprocess.run([str(agy_script), "--model", "custom-model", "run"], capture_output=True, text=True)
-                self.assertEqual(res.returncode, 0)
+                res = self._run_shim(Path(shim_dir), "agy", ["--model", "custom-model", "run"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
 
         with open(log_file, "r", encoding="utf-8") as f:
             calls = f.read()
         self.assertIn("--model custom-model", calls)
         self.assertNotIn("gemini-3.8-flash-medium", calls)
 
+    def test_shim_execution_preserves_short_model_flag(self):
+        from tools.gnhf.shim import create_agy_shim
+
+        log_file = self.temp_path / "real_agy_short_model_calls.log"
+        mock_real_agy = self._create_mock_real_agy(log_file)
+
+        with patch("shutil.which", return_value=str(mock_real_agy)):
+            with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
+                # Call shim with explicit -m custom-short-model
+                res = self._run_shim(Path(shim_dir), "agy", ["-m", "custom-short-model", "run"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
+
+        with open(log_file, "r", encoding="utf-8") as f:
+            calls = f.read()
+        self.assertIn("-m custom-short-model", calls)
+        self.assertNotIn("gemini-3.8-flash-medium", calls)
+
     def test_shim_execution_strips_verbose_flags_and_injects_model(self):
         from tools.gnhf.shim import create_agy_shim
 
         log_file = self.temp_path / "real_agy_verbose_calls.log"
-        mock_real_agy = self.temp_path / "real_agy_bin"
-        with open(mock_real_agy, "w", encoding="utf-8") as f:
-            f.write(f"#!/usr/bin/env bash\necho \"$@\" >> '{log_file}'\n")
-        mock_real_agy.chmod(0o755)
+        mock_real_agy = self._create_mock_real_agy(log_file)
 
         with patch("shutil.which", return_value=str(mock_real_agy)):
             with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
-                agy_script = Path(shim_dir) / "agy"
                 # gnhf cli.mjs sends: -p <prompt> --verbose --output-format stream-json --dangerously-skip-permissions
                 args = [
-                    str(agy_script),
                     "-p", "hello world",
                     "--verbose",
                     "--output-format", "stream-json",
                     "-verbose",
-                    "--dangerously-skip-permissions"
+                    "--dangerously-skip-permissions",
                 ]
-                res = subprocess.run(args, capture_output=True, text=True)
-                self.assertEqual(res.returncode, 0)
+                res = self._run_shim(Path(shim_dir), "agy", args)
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
 
         with open(log_file, "r", encoding="utf-8") as f:
             calls = f.read()
@@ -159,27 +215,30 @@ class TestGnhfShim(unittest.TestCase):
         from tools.gnhf.shim import create_agy_shim
 
         log_file = self.temp_path / "real_antigravity_calls.log"
-        mock_real_agy = self.temp_path / "real_agy_bin"
-        with open(mock_real_agy, "w", encoding="utf-8") as f:
-            f.write(f"#!/usr/bin/env bash\necho \"$@\" >> '{log_file}'\n")
-        mock_real_agy.chmod(0o755)
+        mock_real_agy = self._create_mock_real_agy(log_file)
 
         with patch("shutil.which", return_value=str(mock_real_agy)):
             with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
-                antigravity_script = Path(shim_dir) / "antigravity"
-                self.assertTrue(
-                    antigravity_script.exists(),
-                    "Shim directory must provide 'antigravity' executable or symlink alongside 'agy'"
-                )
-                self.assertTrue(
-                    os.access(str(antigravity_script), os.X_OK),
-                    "'antigravity' in shim directory must be executable"
-                )
+                if os.name == "nt":
+                    antigravity_script = Path(shim_dir) / "antigravity.cmd"
+                    self.assertTrue(
+                        antigravity_script.is_file(),
+                        "Shim directory must provide 'antigravity.cmd' alongside 'agy.cmd' on Windows",
+                    )
+                else:
+                    antigravity_script = Path(shim_dir) / "antigravity"
+                    self.assertTrue(
+                        antigravity_script.exists(),
+                        "Shim directory must provide 'antigravity' executable or symlink alongside 'agy'",
+                    )
+                    self.assertTrue(
+                        os.access(str(antigravity_script), os.X_OK),
+                        "'antigravity' in shim directory must be executable",
+                    )
 
                 # Calling antigravity must also strip --verbose and inject default model
-                args = [str(antigravity_script), "-p", "testing antigravity binary", "--verbose"]
-                res = subprocess.run(args, capture_output=True, text=True)
-                self.assertEqual(res.returncode, 0)
+                res = self._run_shim(Path(shim_dir), "antigravity", ["-p", "testing antigravity binary", "--verbose"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
 
         with open(log_file, "r", encoding="utf-8") as f:
             calls = f.read()
@@ -187,6 +246,58 @@ class TestGnhfShim(unittest.TestCase):
         self.assertNotIn("--verbose", calls)
         self.assertIn("--model gemini-3.8-flash-medium", calls)
         self.assertIn("-p testing antigravity binary", calls)
+
+    def test_shim_execution_preserves_shell_metacharacters_in_prompt(self):
+        from tools.gnhf.shim import create_agy_shim
+
+        log_file = self.temp_path / "real_agy_metachars.log"
+        mock_real_agy = self._create_mock_real_agy(log_file)
+        prompt = "prompt with & and (parens)"
+
+        with patch("shutil.which", return_value=str(mock_real_agy)):
+            with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
+                res = self._run_shim(Path(shim_dir), "agy", ["-p", prompt, "--verbose"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
+
+        calls = log_file.read_text(encoding="utf-8")
+        self.assertIn("--model gemini-3.8-flash-medium", calls)
+        self.assertIn(f"-p {prompt}", calls)
+        self.assertNotIn("--verbose", calls)
+
+    def test_shim_execution_preserves_equals_model_flag(self):
+        from tools.gnhf.shim import create_agy_shim
+
+        log_file = self.temp_path / "real_agy_eq_model.log"
+        mock_real_agy = self._create_mock_real_agy(log_file)
+
+        with patch("shutil.which", return_value=str(mock_real_agy)):
+            with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
+                res = self._run_shim(Path(shim_dir), "agy", ["--model=custom-eq", "run"])
+                self.assertEqual(res.returncode, 0, f"Shim failed: {res.stderr}")
+
+        calls = log_file.read_text(encoding="utf-8")
+        self.assertIn("--model=custom-eq", calls)
+        self.assertNotIn("gemini-3.8-flash-medium", calls)
+
+    def test_shim_propagates_nonzero_exit_code_and_absolute_windows_fallback(self):
+        from tools.gnhf.shim import _find_real_agy, create_agy_shim
+
+        log_file = self.temp_path / "real_agy_exit7.log"
+        mock_real_agy = self._create_mock_real_agy(log_file, exit_code=7)
+
+        with patch("shutil.which", return_value=str(mock_real_agy)):
+            with create_agy_shim("gemini-3.8-flash-medium") as shim_dir:
+                res = self._run_shim(Path(shim_dir), "agy", ["run", "--prompt", "fail fast"])
+                self.assertEqual(res.returncode, 7, f"Expected exit code 7, got {res.returncode} ({res.stderr})")
+
+        with patch("tools.gnhf.shim.shutil.which", return_value=None), \
+             patch("tools.gnhf.shim.os.path.exists", return_value=False):
+            fallback = _find_real_agy()
+            self.assertNotEqual(fallback.lower(), "agy.cmd", "Fallback must never be bare 'agy.cmd'")
+            self.assertTrue(
+                os.path.isabs(fallback),
+                f"_find_real_agy() fallback must be an absolute path to prevent PATH self-recursion, got: {fallback!r}",
+            )
 
 
 class TestGnhfPrompt(unittest.TestCase):
@@ -613,6 +724,36 @@ class TestGnhfHarvest(unittest.TestCase):
             self.assertFalse(result.merged)
             self.assertFalse(result.cleaned_up)
             self.assertTrue(wt_path.exists(), "Worktree must not be removed in dry-run mode")
+
+    def test_run_gate_uses_sys_executable_not_hardcoded_python3(self):
+        from tools.gnhf.harvest_git import _run_gate
+
+        wt_path = self.temp_path / "worktree_gate_exec"
+        wt_path.mkdir(parents=True, exist_ok=True)
+        captured_cmd = []
+
+        def fake_run(cmd, *args, **kwargs):
+            captured_cmd.extend(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="Gate OK", stderr="")
+
+        with patch("tools.gnhf.harvest_git.subprocess.run", side_effect=fake_run):
+            passed, code, output = _run_gate(wt_path, "development", "core")
+
+        self.assertTrue(passed)
+        self.assertEqual(code, 0)
+        self.assertIn("Gate OK", output)
+        self.assertTrue(captured_cmd, "_run_gate must invoke subprocess.run with a command")
+        self.assertEqual(
+            captured_cmd[0],
+            sys.executable,
+            "_run_gate must invoke sys.executable rather than hardcoded 'python3'",
+        )
+        self.assertNotEqual(captured_cmd[0], "python3")
+        self.assertIn("--base", captured_cmd)
+        self.assertIn("development", captured_cmd)
+        self.assertIn("--track", captured_cmd)
+        self.assertIn("core", captured_cmd)
+        self.assertIn("--skip-verify", captured_cmd)
 
 
 class TestGnhfCLI(unittest.TestCase):
