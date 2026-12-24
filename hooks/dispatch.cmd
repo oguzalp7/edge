@@ -1,6 +1,7 @@
 : << 'CMDBLOCK'
 @echo off
 setlocal
+set "PYTHONUTF8=1"
 set "EDGE_MODE=%~1"
 if "%EDGE_MODE%"=="" set "EDGE_MODE=pre_tool"
 

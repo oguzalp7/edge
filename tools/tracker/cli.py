@@ -17,6 +17,7 @@ _ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 if str(_ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(_ROOT_DIR))
 
+from tools.common.console import setup_utf8_console
 from tools.tracker.backends import TrackerBackend, resolve_backend
 from tools.tracker.cache import cache_issue_spec
 from tools.tracker.models import TrackerAuthError, TrackerError
@@ -178,6 +179,7 @@ _DISPATCH: Dict[str, Callable[[TrackerBackend, argparse.Namespace], None]] = {
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Execute tracker CLI command and return deterministic exit code (0, 1, or 2)."""
+    setup_utf8_console()
     try:
         args = build_parser().parse_args(argv)
         _merge_global_flags(args)

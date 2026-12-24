@@ -9,12 +9,14 @@ Top-level Edge CLI dispatcher (`edge {node,doctor}`).
 import sys
 from typing import List, Optional
 
+from tools.common.console import setup_utf8_console
 from tools.doctor import cli as doctor_cli
 from tools.node import cli as node_cli
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Dispatch top-level `edge` CLI subcommands (`node`, `doctor`)."""
+    setup_utf8_console()
     args = sys.argv[1:] if argv is None else list(argv)
     if not args:
         print("Usage: edge <node|doctor> [args...]", file=sys.stderr)

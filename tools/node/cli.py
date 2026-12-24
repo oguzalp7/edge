@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 from typing import List, Optional
 
+from tools.common.console import setup_utf8_console
 from tools.common.env import get_edge_home
 from tools.tracker.models import TrackerAuthError, TrackerError
 
@@ -160,6 +161,7 @@ def _cmd_repo_init(args: argparse.Namespace) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Execute `edge node <subcommand>` and return a deterministic exit code."""
+    setup_utf8_console()
     parser = _build_parser()
     args = parser.parse_args(argv)
     handlers = {

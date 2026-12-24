@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PYTHONUTF8=1"
 
 set "EDGE_ROOT=%PLUGIN_ROOT%"
 if "%EDGE_ROOT%"=="" set "EDGE_ROOT=%~dp0.."

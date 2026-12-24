@@ -11,6 +11,7 @@ _root_dir = Path(__file__).resolve().parent.parent.parent
 if str(_root_dir) not in sys.path:
     sys.path.insert(0, str(_root_dir))
 
+from tools.common.console import setup_utf8_console
 from tools.gnhf import AfkMode, GnhfRunOptions, GnhfWorktreeStatus
 from tools.gnhf.runner import execute_gnhf_run
 from tools.gnhf.harvest import get_gnhf_status, harvest_worktree
@@ -92,6 +93,7 @@ def _format_status_report(statuses: List[GnhfWorktreeStatus], repo_path: Path) -
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    setup_utf8_console()
     args = parse_args(argv)
     repo_path = Path(args.repo)
 
