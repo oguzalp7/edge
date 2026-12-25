@@ -305,7 +305,36 @@ def test_bin_cmd_wrappers_set_pythonutf8_preserve_crlf_and_zero_labels(rel_path:
     assert re.search(r'(?im)^\s*set\s+"?PYTHONUTF8=1"?\s*$', text), (
         f"{rel_path} must explicitly set PYTHONUTF8=1"
     )
+    assert not re.search(r"(?is)\([^)]*exit\s+/b\s+%ERRORLEVEL%", text), (
+        f"{rel_path} must not wrap 'exit /b %ERRORLEVEL%' inside parentheses (parse-time expansion swallows exit codes)"
+    )
     _assert_no_batch_goto_or_labels(text, rel_path)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows cmd.exe exit code propagation regression")
+@pytest.mark.parametrize(
+    "rel_path,cli_args,expected_rc",
+    [
+        ("bin/edge-doctor.cmd", ["--bogus-flag"], 2),
+        ("bin/brigade.cmd", ["--bogus-flag"], 2),
+        ("bin/edge-doctor.cmd", ["--preflight"], 0),
+    ],
+)
+def test_bin_cmd_wrappers_propagate_exit_codes_on_windows(
+    rel_path: str,
+    cli_args: List[str],
+    expected_rc: int,
+) -> None:
+    cmd_path = REPO_ROOT / rel_path
+    proc = subprocess.run(
+        ["cmd.exe", "/c", str(cmd_path), *cli_args],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+    )
+    assert proc.returncode == expected_rc, (
+        f"{rel_path} {cli_args} returned {proc.returncode}, expected {expected_rc}; "
+        f"stderr={proc.stderr.decode('utf-8', errors='replace')!r}"
+    )
 
 
 # ---------------------------------------------------------------------------

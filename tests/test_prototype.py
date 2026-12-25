@@ -410,6 +410,7 @@ def test_serve_dual_url_policy_override_never_wildcard_and_artifact_no_tunnel(
     # Artifact fallback mode NEVER spawns a tunnel
     ensure_calls.clear()
     monkeypatch.setattr(proto, "resolve_lavish_command", lambda *_a, **_kw: ("artifact", []))
+    monkeypatch.setattr(proto, "probe_wsl_lavish", lambda *_a, **_kw: False)
     rc_art, out_art, _ = proto.execute_prototype_action(repo, "serve", ".lavish/card.html", tunnel_override=True)
     assert rc_art == 0
     assert json.loads(out_art)["mode"] == "artifact"

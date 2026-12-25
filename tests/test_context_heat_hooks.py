@@ -530,9 +530,12 @@ def test_ac1_2_five_mb_jsonl_under_5ms_and_hooks_under_50ms_zero_subprocesses(
 
     assert big_tp.stat().st_size >= 5 * 1024 * 1024
 
-    # Warm tiny read to avoid first-call import/loader jitter
+    # Warm tiny read to avoid first-call import/loader jitter, and warm big_tp first open
+    # so Windows Defender/NTFS real-time scan of the newly created temp file doesn't skew tail-seek timing.
     warm_tp = _write_jsonl(tmp_path / "warm.jsonl", [{"input_tokens": 10, "cache_read_tokens": 0}])
     assert read_fn(warm_tp) == (10, True)
+    with open(big_tp, "rb") as _w:
+        _w.read(1)
 
     t0 = time.perf_counter()
     tokens, found = read_fn(big_tp)

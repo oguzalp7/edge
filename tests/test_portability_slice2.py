@@ -337,17 +337,27 @@ def test_distill_and_gnhf_no_oguz_hardcodes_and_dynamic_discovery(
         p.resolve() == (fake_home / ".gemini" / "antigravity" / "brain").resolve() for p in resolved_miner_roots
     )
 
-    # 3. tools/gnhf/shim.py resolves ~/.local/bin/agy dynamically via Path.home()
+    # 3. tools/gnhf/shim.py resolves platform-appropriate agy binary dynamically
     from tools.gnhf import shim
 
     importlib.reload(shim)
     assert all("oguz" not in loc.lower() for loc in shim._KNOWN_AGY_LOCATIONS)
-    local_agy = fake_home / ".local" / "bin" / "agy"
-    local_agy.parent.mkdir(parents=True, exist_ok=True)
-    local_agy.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(shutil, "which", lambda _name: None)
-    importlib.reload(shim)
-    assert shim._find_real_agy() == str(local_agy)
+    if os.name == "nt":
+        monkeypatch.setenv("USERPROFILE", str(fake_home))
+        monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+        win_agy = fake_home / ".gemini" / "antigravity" / "bin" / "agy.cmd"
+        win_agy.parent.mkdir(parents=True, exist_ok=True)
+        win_agy.write_text("@echo off\r\n", encoding="utf-8")
+        importlib.reload(shim)
+        assert shim._find_real_agy() == str(win_agy)
+    else:
+        local_agy = fake_home / ".local" / "bin" / "agy"
+        local_agy.parent.mkdir(parents=True, exist_ok=True)
+        local_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+        importlib.reload(shim)
+        assert shim._find_real_agy() == str(local_agy)
 
 
 # ---------------------------------------------------------------------------
