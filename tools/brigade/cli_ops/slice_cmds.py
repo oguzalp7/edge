@@ -43,7 +43,7 @@ def cmd_start_slice(args: argparse.Namespace) -> int:
         issue_number=getattr(args, "issue", None), parent_issue=getattr(args, "parent_issue", None),
         offline=bool(getattr(args, "offline", False)),
         allow_overlap=bool(getattr(args, "allow_overlap", False)),
-        tier=getattr(args, "tier", "auto"),
+        tier=getattr(args, "tier", "standard"),
     )
     if not ok:
         print(f"❌ {msg}")

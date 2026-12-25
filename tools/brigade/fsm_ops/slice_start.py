@@ -146,7 +146,7 @@ class FsmSliceStartMixin:
         track: str, target_file: str, test_seam_command: str, allow_schema_migration: bool,
         auto_lease_worktree: bool, expected_files: Optional[List[str]], spec_path: Optional[str],
         lavish_path: Optional[str], require_qa: Optional[bool], issue_number: Optional[int],
-        parent_issue: Optional[int], offline: bool, allow_overlap: bool, tier: str = "auto",
+        parent_issue: Optional[int], offline: bool, allow_overlap: bool, tier: str = "standard",
     ) -> Tuple[bool, Optional[Ticket], str]:
         recorder = call_facade("FlightRecorder", FlightRecorder)(self.target_repo, ticket_id)
         all_c = self._build_slice_negative_constraints(track, allow_schema_migration, recorder.get_negative_constraints())
@@ -183,7 +183,7 @@ class FsmSliceStartMixin:
         spec_path: Optional[str] = None, lavish_path: Optional[str] = None,
         require_qa: Optional[bool] = None, issue_number: Optional[int] = None,
         parent_issue: Optional[int] = None, offline: bool = False,
-        allow_overlap: bool = False, tier: str = "auto",
+        allow_overlap: bool = False, tier: str = "standard",
     ) -> Tuple[bool, Optional[Ticket], str]:
         """Deterministically initiates a live feature or refactor slice."""
         if (blocked := self._check_slice_ready()) is not None:
