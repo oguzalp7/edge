@@ -42,7 +42,7 @@ suggested_skills:
    
    - **Fil ve Japon Balığı Bellek Modeli (Elephant vs. Goldfish):**
      - 🐘 **Kalıcı Fil İstasyonları (`PERSISTENT_ELEPHANT_ROLES`):** `SPEC_WRITER`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER` — alan bağlamını biriktirir ve YEŞİL bölgede (`< 45k` token) `post_message(text="@{handle} ...")` ile yeniden kullanılır (`SWARM_STALE_TTL_SECONDS = 3600` ile stale kayıtlar otomatik kurtarılır).
-     - 🐟 **Kısa Ömürlü Japon Balığı İstasyonları (`EPHEMERAL_GOLDFISH_ROLES`):** `EXAMINER` ve `SPEC_CRITIC` — teyit yanlılığını (confirmation bias) yok etmek için her inceleme/eleştiri turunda sıfır konuşma geçmişiyle taze (`swarm(action="add")`) türetilir; `swarm_guard.py` YEŞİL bölgede dahi taze türetmeye izin verir ve önceki örneği `ROTATED` olarak işaretler.
+     - 🐟 **Kısa Ömürlü Japon Balığı İstasyonları (`EPHEMERAL_GOLDFISH_ROLES`):** `EXAMINER` ve `SPEC_CRITIC` — teyit yanlılığını (confirmation bias) yok etmek için her inceleme/eleştiri turunda sıfır konuşma geçmişiyle taze (`swarm(action="add")`) türetilir; `swarm_guard.py` önceki örneği `ROTATED` işaretler ve çakışan handle'ları otomatik olarak `examiner-2`, `spec_critic-2` gibi benzersiz isimlere yeniden yazar.
      - 🧬 **Stratejik Domain Forking (Strategic Context Cherry-Picking):**
        - **`EXAMINER` İnceleme Ajanı:** Domain sözlüğünü ve sözleşme sınırlarını almak için mutlaka `spec_writer` veya `researcher` üzerinden dallandırılır (`fork: "spec_writer"` veya `fork: "researcher"`). Asla `coder` veya `surgeon` geçmişini devralamaz (Examiner Bias Neutrality Invariant — sıfır teyit yanlılığı).
        - **`SPEC_WRITER`:** Çoklu şartname varyantları (N-Spec / Variant A/B) için klonlanabilir.
@@ -84,8 +84,11 @@ brigade register <repo_path> --role qa_engineer --conversation-id <id> --model g
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>
 
-# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; max_active_slices = 4 varsayılan)
-brigade start-slice <repo_path> --name <slice-adi> --track feature --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
+# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; --tier {auto,trivial,standard,critical})
+brigade start-slice <repo_path> --name <slice-adi> --track feature --tier auto --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
+
+# 4b. Araştırma / Cerrahi Öncesi Temiz Çıkış Rampası (Post-Research Exit Ramp; PR/Examiner olmadan kapat)
+brigade fast-close <repo_path> --slice <slice-adi> --reason "<gerekçe>" [--applied]
 
 # 5. İşi İlerlet (Deterministik Kapılar Geçişi Yönetir: VERIFY -> GATE -> [QA] -> REVIEW -> STAGING)
 brigade advance <repo_path> --slice <slice-adi> [--allow-parallel-qa]

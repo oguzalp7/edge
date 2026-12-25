@@ -48,8 +48,56 @@ class FsmAdvanceDispatchMixin:
             return False, lock_res.reason
         return True, ""
 
+    @staticmethod
+    def _record_non_edge_paths(raw_paths: List[str], seen: Dict[str, None]) -> None:
+        for raw in raw_paths:
+            norm = raw.strip().replace("\\", "/")
+            if norm.startswith("./"):
+                norm = norm[2:]
+            if norm and not norm.startswith(".edge/"):
+                seen[norm] = None
+
+    def _collect_gate_changed_files(self, ticket: Ticket) -> List[str]:
+        from pathlib import Path
+        from tools.gate_git import get_changed_rel_paths
+
+        eff_repo = Path(ticket.worktree_path) if ticket.worktree_path else self.target_repo
+        base_ref = (self.state.base_branch or "").strip() or "HEAD~1"
+        seen: Dict[str, None] = {}
+        rel_paths, _, _ = get_changed_rel_paths(eff_repo, self._run_cmd, base_ref=base_ref)
+        self._record_non_edge_paths(rel_paths or [], seen)
+        c_code, c_out, _ = self._run_cmd(["git", "diff", "--name-only", f"{base_ref}...HEAD"], cwd=eff_repo)
+        if c_code == 0:
+            self._record_non_edge_paths(c_out.splitlines(), seen)
+        return list(seen.keys())
+
+    def _try_trivial_gate_fast_track(
+        self, ticket: Optional[Ticket], details: Dict[str, Any]
+    ) -> Optional[Tuple[bool, CycleState, str]]:
+        if not ticket or getattr(ticket, "tier", "standard") != "trivial":
+            return None
+        if getattr(ticket, "track", "feature") in ("core", "ui"):
+            return None
+        from tools.brigade.slice_tier import check_trivial_diff_bounds, classify_slice_tier
+
+        changed_files = self._collect_gate_changed_files(ticket)
+        ok_bounds, reasons = check_trivial_diff_bounds(changed_files)
+        if ok_bounds and not getattr(ticket, "require_qa", False):
+            adv_msg = "Trivial tier verified within bounds -> fast-tracking GATE to STAGING."
+            self._transition(CycleState.STAGING, adv_msg, {**details, "fast_track": True, "changed_files": changed_files})
+            return True, self.state.current_state, adv_msg
+        if not ok_bounds:
+            new_tier = str(classify_slice_tier(changed_files)["tier"])
+            if new_tier == "trivial":
+                new_tier = "standard"
+            ticket.tier = new_tier
+            details["auto_escalated_tier"] = new_tier
+            details["escalation_reasons"] = reasons
+            self.save()
+        return None
+
     def _advance_from_gate(self, force: bool = False, allow_parallel_qa: bool = False) -> Tuple[bool, CycleState, str]:
-        """Handles advance logic from GATE to either QA (preflight checked) or REVIEW."""
+        """Handles advance logic from GATE to STAGING (trivial fast-track), QA, or REVIEW."""
         curr = CycleState.GATE
         passed, msg, details = self.guard_gate_to_next()
         if not passed and not force:
@@ -59,6 +107,10 @@ class FsmAdvanceDispatchMixin:
         ticket = self.state.active_ticket
         if ticket and getattr(ticket, "track", "core") in ("core", "ui"):
             self._synthesize_refactor_receipt(ticket)
+
+        fast_res = self._try_trivial_gate_fast_track(ticket, details)
+        if fast_res is not None:
+            return fast_res
 
         if self.should_run_qa(self.state.active_ticket):
             drift_ok, drift_msg = self._run_qa_db_drift_preflight()

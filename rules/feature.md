@@ -84,12 +84,13 @@ Bu doküman, `edge` eklentisi bünyesinde **Yeni Davranış & Feature Ekleme** o
 2. Sıfır bağlamlı `claude-opus-5-5-high` (kota aşımında `gemini-3.8-flash-high`) raporu `.edge/cache/issues/<P>-critique.md` dosyasına yazar ve `--no-post-comment` yoksa Issue yorumuna ekler.
 3. Danışman niteliklidir; Orkestratör eksik kararları ve yeniden kullanım fırsatlarını kaptana sunar.
 
-### 🛑 2.3 Deterministik Worktree & RED_TEST Kapısı (Zero-Touch Invariant)
-1. **Peşin Worktree Kiralama:** Test yazımından önce izole worktree kiralanır (`treehouse` birincil veya cross-OS native `git worktree` fallback):
+### 🛑 2.3 Deterministik Worktree, 3-Kademeli Etki Alanı & RED_TEST Kapısı
+1. **3-Kademeli Etki Alanı (`--tier {auto,trivial,standard,critical}`):** `trivial` (1–2 güvenli dosya, 0 auth/şema/E2E tetikleyicisi) doğrudan `SURGERY` durumuna girer ve `GATE` geçildiğinde gerçek diff sınırları korunuyorsa `STAGING` aşamasına hızlı geçer (sınır aşılırsa otomatik `standard`/`critical` yükseltmesi). `brigade fast-close` araştırma sonrası temiz çıkış rampasıdır.
+2. **Peşin Worktree Kiralama:** Test yazımından önce izole worktree kiralanır (`treehouse` birincil veya cross-OS native `git worktree` fallback):
    ```bash
-   brigade start-slice --issue <C> --parent-issue <P> --name <feature-name> --track feature <repo_path> [--expected-files ...]
+   brigade start-slice --issue <C> --parent-issue <P> --name <feature-name> --track feature --tier auto <repo_path> [--expected-files ...]
    ```
-2. **Kırmızı Test & İzole Kodlama:** `SEAM_ARCHITECT` testleri kiralık worktree'de yazar; `brigade advance` hakiki non-zero assertion hatasını doğrulayıp `SURGERY` durumuna geçirir. `CODER` ana repoda tek bir dosya dahi değiştiremez.
+3. **Kırmızı Test & İzole Kodlama:** `SEAM_ARCHITECT` testleri kiralık worktree'de yazar; `brigade advance` hakiki non-zero assertion hatasını doğrulayıp `SURGERY` durumuna geçirir. `CODER` ana repoda tek bir dosya dahi değiştiremez.
 
 ### 🛑 2.4 Şartname Arşivleme ve Yaşayan Alan Senetleri (`edge-drift`)
 1. `EXAMINER` onayı sonrası `brigade finish-slice <repo>` çalıştırıldığında, worktree dalı entegrasyon dalına (Stack Profile `integration` dalı, varsayılan `main`) fast-forward (`git merge --ff-only`) birleştirilir, worktree iade edilir ve `.edge/specs/<slice>.md` `.edge/archive/specs/` dizinine arşivlenir.

@@ -31,7 +31,7 @@ class FsmTransitionsMixin:
     def advance(self, force: bool = False, allow_parallel_qa: bool = False) -> Tuple[bool, CycleState, str]:
         """
         Advances the state machine to the next deterministic state.
-        Order: VERIFY -> GATE -> [QA] -> REVIEW -> STAGING -> COMPLETED -> IDLE.
+        Order: [RED_TEST] -> SURGERY -> VERIFY -> GATE -> [STAGING fast-track | QA | REVIEW] -> STAGING -> COMPLETED -> IDLE.
         """
         curr = self.state.current_state
         if curr == CycleState.IDLE:

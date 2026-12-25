@@ -81,6 +81,17 @@ class FsmHandoffMixin:
         return mention_map.get(state, "@coordinator")
 
     @staticmethod
+    def _resolve_goldfish_review_handle() -> str:
+        try:
+            from tools.brigade.guard.station_store import StationStore, effective_stations_file
+            from tools.brigade.guard.swarm_guard import _collect_non_terminated_handles, allocate_goldfish_handle
+
+            stations = StationStore(effective_stations_file()).load().get_stations()
+            return allocate_goldfish_handle("examiner", _collect_non_terminated_handles(stations, ""))
+        except Exception:
+            return "examiner"
+
+    @staticmethod
     def _resolve_handoff_instruction(
         state: Any,
         ticket: Any,
@@ -89,13 +100,14 @@ class FsmHandoffMixin:
     ) -> str:
         tid = ticket.ticket_id if ticket else "SLICE"
         slice_flag = f" --slice {slice_id}" if slice_id else ""
+        ex_handle = FsmHandoffMixin._resolve_goldfish_review_handle() if state == CycleState.REVIEW else "examiner"
         instructions = {
             CycleState.RED_TEST: f"Establish Feathers seams and failing RED tests in the isolated worktree, then run 'brigade advance <repo>{slice_flag}'.",
             CycleState.SURGERY: f"Implement clean code in the isolated worktree to turn red tests green. Follow contracts strictly, then run 'brigade advance <repo>{slice_flag}'.",
             CycleState.VERIFY: f"Run characterization tests and compiler verification in worktree, then run 'brigade advance <repo>{slice_flag}' to enter GATE.",
             CycleState.GATE: f"Run tools/gate.py (and diff_image.py on ui track) and run 'brigade advance <repo>{slice_flag}' to enter QA or REVIEW.",
             CycleState.QA: f"Execute browser E2E verification, synthesize ProofVerifier receipt, and run 'brigade advance <repo>{slice_flag}' to enter REVIEW (EXAMINER).",
-            CycleState.REVIEW: f"Coordinator: spawn fresh Goldfish EXAMINER (fork=\"spec_writer\") to conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review <repo>{slice_flag}' before running 'brigade advance <repo>{slice_flag}'.",
+            CycleState.REVIEW: f"Coordinator: spawn fresh Goldfish EXAMINER (name=\"{ex_handle}\", fork=\"spec_writer\") to conduct 3-axis review (Axis 1: Standards, Axis 2: Spec Boundaries, Axis 3: Multimodal Evidence) and run 'brigade seal-review <repo>{slice_flag}' before running 'brigade advance <repo>{slice_flag}'.",
             CycleState.POLISH: f"Remediate review findings in the isolated worktree and verify compiler clean before running 'brigade advance <repo>{slice_flag}'.",
             CycleState.STAGING: f"[READY_FOR_STAGING] Ticket {tid} passed all verification gates. Run 'brigade finish-slice <repo>{slice_flag}'.",
             CycleState.BLOCKED: f"[ESCALATION] Ticket {tid} blocked at state {state_val}. Captain intervention required.",

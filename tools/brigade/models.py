@@ -148,6 +148,7 @@ class Ticket:
     before_metrics: Optional[Dict[str, Any]] = None
     surgeon_cid: Optional[str] = None         # Station conversation_id of Surgeon who performed surgery
     pr_url: Optional[str] = None              # Opened PR URL (for AWAITING_MERGE confirmation)
+    tier: str = "standard"                    # "trivial" | "standard" | "critical"
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @staticmethod
@@ -161,6 +162,7 @@ class Ticket:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Ticket":
         valid_fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        valid_fields.setdefault("tier", "standard")
         return cls(**valid_fields)
 
 

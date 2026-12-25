@@ -42,6 +42,7 @@ COMMAND_MAP: Dict[str, Tuple[str, str]] = {
     "check-heat": ("tools.brigade.cli_ops.worktree_cmds", "cmd_check_heat"),
     "start-slice": ("tools.brigade.cli_ops.slice_cmds", "cmd_start_slice"),
     "finish-slice": ("tools.brigade.cli_ops.slice_cmds", "cmd_finish_slice"),
+    "fast-close": ("tools.brigade.cli_ops.slice_cmds", "cmd_fast_close"),
     "critique-spec": ("tools.brigade.cli_ops.slice_cmds", "cmd_critique_spec"),
     "confirm-merge": ("tools.brigade.cli_ops.slice_cmds", "cmd_confirm_merge"),
     "create-refactor-ticket": ("tools.brigade.cli_ops.refactor_cmds", "cmd_create_refactor_ticket"),

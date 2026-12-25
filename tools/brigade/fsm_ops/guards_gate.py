@@ -27,7 +27,7 @@ class FsmGuardsGateMixin:
         ] + no_refactor_flag
 
     def guard_gate_to_next(self) -> Tuple[bool, str, Dict[str, Any]]:
-        """Runs tools/gate.py (and diff_image.py visual parity on ui track) before QA/REVIEW."""
+        """Runs tools/gate.py (and diff_image.py visual parity on ui track) before STAGING fast-track/QA/REVIEW."""
         ticket = self.state.active_ticket
         if not ticket:
             return False, "No active ticket found.", {}

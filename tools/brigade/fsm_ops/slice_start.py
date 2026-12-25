@@ -11,6 +11,7 @@ from tools.brigade.fsm_ops.spec_files import _is_non_prod_file, _parse_porcelain
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
 from tools.brigade.slice_guards import _check_identity_conflicts, admit_and_claim_slice, release_slice_claim
 from tools.brigade.slice_store import load_shared_stations, normalize_slice_id
+from tools.brigade.slice_tier import check_trivial_diff_bounds, classify_slice_tier
 from tools.brigade.stations import StationRegistry
 from tools.brigade.worktree import acquire_worktree, is_treehouse_installed, return_worktree
 
@@ -53,7 +54,7 @@ class FsmSliceStartMixin:
         target_file: str, branch_name: str, test_seam_command: str, allow_schema_migration: bool,
         eff_exp: List[str], eff_spec: Optional[str], lavish_path: Optional[str],
         require_qa: Optional[bool], eff_issue: Optional[int], eff_parent: Optional[int],
-        offline: bool, all_c: List[str],
+        offline: bool, all_c: List[str], tier: str = "standard",
     ) -> Ticket:
         return Ticket(
             ticket_id=ticket_id, track=track, domain=eff_domain, rule_id=f"SLICE-{clean_name.upper()[:12]}",
@@ -64,7 +65,7 @@ class FsmSliceStartMixin:
             spec_path=eff_spec, lavish_path=self._resolve_slice_lavish(lavish_path, clean_name, eff_domain),
             require_qa=require_qa, issue_number=eff_issue, parent_issue=eff_parent, tracker_offline=bool(offline),
             before_metrics=self._capture_before_metrics(target_file=target_file, expected_files=eff_exp),
-            surgeon_cid=self._resolve_station_cid("surgeon"), negative_constraints=all_c,
+            surgeon_cid=self._resolve_station_cid("surgeon"), negative_constraints=all_c, tier=tier,
         )
 
     def _build_slice_negative_constraints(
@@ -103,12 +104,26 @@ class FsmSliceStartMixin:
         self._bind_slice(slice_id)
         if preserve_legacy_cp:
             self.checkpoint_file = legacy_cp
-        if track == "feature":
+        if track == "feature" and getattr(ticket, "tier", "standard") != "trivial":
             self._transition(CycleState.RED_TEST, "Initialized feature slice in RED_TEST state")
             return "RED_TEST"
         self.state.current_state = CycleState.SURGERY
         self.save()
         return "SURGERY"
+
+    @staticmethod
+    def _resolve_effective_slice_tier(requested_tier: str, eff_exp: List[str]) -> Tuple[str, str]:
+        tier_val = (requested_tier or "auto").strip().lower()
+        if tier_val == "auto":
+            return str(classify_slice_tier(eff_exp)["tier"]), ""
+        if tier_val == "trivial" and eff_exp:
+            ok, reasons = check_trivial_diff_bounds(eff_exp)
+            if not ok:
+                escalated = str(classify_slice_tier(eff_exp)["tier"])
+                if escalated == "trivial":
+                    escalated = "standard"
+                return escalated, f"WARNING: Auto-escalated tier trivial -> {escalated} ({', '.join(reasons)})."
+        return (tier_val if tier_val in ("trivial", "standard", "critical") else "standard"), ""
 
     def _early_identity_block(
         self, clean_name: str, branch_name: str, issue_number: Optional[int]
@@ -131,13 +146,14 @@ class FsmSliceStartMixin:
         track: str, target_file: str, test_seam_command: str, allow_schema_migration: bool,
         auto_lease_worktree: bool, expected_files: Optional[List[str]], spec_path: Optional[str],
         lavish_path: Optional[str], require_qa: Optional[bool], issue_number: Optional[int],
-        parent_issue: Optional[int], offline: bool, allow_overlap: bool,
+        parent_issue: Optional[int], offline: bool, allow_overlap: bool, tier: str = "auto",
     ) -> Tuple[bool, Optional[Ticket], str]:
         recorder = call_facade("FlightRecorder", FlightRecorder)(self.target_repo, ticket_id)
         all_c = self._build_slice_negative_constraints(track, allow_schema_migration, recorder.get_negative_constraints())
         from tools.brigade.tracker_hooks import mark_issue_in_progress, resolve_slice_issue_spec
         eff_spec, eff_issue, eff_parent = resolve_slice_issue_spec(self.target_repo, issue_number=issue_number, parent_issue=parent_issue, spec_path=spec_path, offline=offline)
         eff_exp = list(expected_files or []) or _extract_spec_expected_files(repo_path=self.target_repo, spec_path=eff_spec, clean_name=clean_name)
+        eff_tier, tier_warn = self._resolve_effective_slice_tier(tier, eff_exp)
         admission = admit_and_claim_slice(
             self.target_repo, clean_name, branch_name=branch_name, issue_number=eff_issue,
             expected_files=eff_exp, target_file=target_file, allow_overlap=allow_overlap,
@@ -147,7 +163,7 @@ class FsmSliceStartMixin:
         ticket = self._create_slice_ticket(
             ticket_id, track, eff_domain, clean_name, name, target_file, branch_name,
             test_seam_command, allow_schema_migration, eff_exp, eff_spec, lavish_path,
-            require_qa, eff_issue, eff_parent, offline, all_c,
+            require_qa, eff_issue, eff_parent, offline, all_c, tier=eff_tier,
         )
         ok_wt, wt_msg, wt_err = self._lease_slice_worktree(ticket, auto_lease_worktree, branch_name)
         if not ok_wt:
@@ -156,8 +172,9 @@ class FsmSliceStartMixin:
         recorder.set_metadata(track=track, domain=eff_domain, target_file=ticket.target_file, worktree_path=ticket.worktree_path or "", expected_files=ticket.expected_files)
         mark_issue_in_progress(self.target_repo, eff_issue, offline=offline)
         state_label = self._activate_slice_state(ticket, branch_name, track, clean_name)
-        warn_suffix = f" {' '.join(admission.warnings)}" if admission.warnings else ""
-        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} --slice {clean_name} (State: {state_label}).{warn_suffix}"
+        warnings = list(admission.warnings) + ([tier_warn] if tier_warn else [])
+        warn_suffix = f" {' '.join(warnings)}" if warnings else ""
+        return True, ticket, f"Slice '{name}' initiated successfully.{wt_msg} Branch: {branch_name} --slice {clean_name} (State: {state_label}, Tier: {eff_tier}).{warn_suffix}"
 
     def start_slice(
         self, name: str, track: str = "feature", target_file: str = "", domain: str = "",
@@ -166,7 +183,7 @@ class FsmSliceStartMixin:
         spec_path: Optional[str] = None, lavish_path: Optional[str] = None,
         require_qa: Optional[bool] = None, issue_number: Optional[int] = None,
         parent_issue: Optional[int] = None, offline: bool = False,
-        allow_overlap: bool = False,
+        allow_overlap: bool = False, tier: str = "auto",
     ) -> Tuple[bool, Optional[Ticket], str]:
         """Deterministically initiates a live feature or refactor slice."""
         if (blocked := self._check_slice_ready()) is not None:
@@ -178,4 +195,5 @@ class FsmSliceStartMixin:
             name, clean_name, eff_domain, ticket_id, branch_name, track, target_file,
             test_seam_command, allow_schema_migration, auto_lease_worktree, expected_files,
             spec_path, lavish_path, require_qa, issue_number, parent_issue, offline, allow_overlap,
+            tier=tier,
         )

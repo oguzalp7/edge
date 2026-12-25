@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from tools.brigade.guard.heat_policy import classify_heat_zone, resolve_heat_thresholds
 from tools.brigade.guard.message_guard import (
@@ -33,6 +33,35 @@ from tools.brigade.guard.transcript_scanner import TranscriptStationScanner, syn
 _SHARD_SUFFIX_RE = re.compile(r"-\d+$")
 _DEAD_STATUSES = frozenset({"ROTATED", "TERMINATED", "STALE"})
 _NON_ACTIVE_STATUSES = frozenset({"EXHAUSTED", "ROTATED", "TERMINATED", "STALE"})
+
+
+def allocate_goldfish_handle(role_slug: str, existing_handles: Iterable[str]) -> str:
+    """Allocate a collision-free monotonic handle for ephemeral Goldfish roles."""
+    base = _SHARD_SUFFIX_RE.sub("", str(role_slug or "").strip().lower())
+    used = {str(h or "").strip().lower() for h in existing_handles if str(h or "").strip()}
+    if not base or base not in used:
+        return base
+    idx = 2
+    while f"{base}-{idx}" in used:
+        idx += 1
+    return f"{base}-{idx}"
+
+
+def _collect_non_terminated_handles(stations: Dict[str, Any], parent_cid: str) -> List[str]:
+    handles: List[str] = []
+    for cid, info in stations.items():
+        if not isinstance(info, dict):
+            continue
+        if parent_cid and str(info.get("parentConversationId") or "") != parent_cid:
+            continue
+        if str(info.get("status") or "").upper() == "TERMINATED":
+            continue
+        rec_name = str(info.get("swarmName") or "").strip().lower()
+        if rec_name:
+            handles.append(rec_name)
+        elif cid.startswith("swarm:"):
+            handles.append(cid[6:].strip().lower())
+    return handles
 
 
 def _is_sharded_swarm_add(raw_name: str, args: Dict[str, Any]) -> bool:
@@ -124,18 +153,47 @@ def _check_elephant_candidates(
 def _evaluate_swarm_anti_graveyard(
     raw_name: str, canonical: str, args: Dict[str, Any], parent_cid: str
 ) -> Optional[Dict[str, Any]]:
-    if not canonical or _is_sharded_swarm_add(raw_name, args):
+    if not canonical:
+        return None
+    is_goldfish = canonical in EPHEMERAL_GOLDFISH_ROLES
+    if not is_goldfish and _is_sharded_swarm_add(raw_name, args):
         return None
     st_file = effective_stations_file()
     store = StationStore(st_file)
     matches = _matching_active_swarm_records(store.load().get_stations(), canonical, parent_cid)
     if not matches:
         return None
-    if canonical in EPHEMERAL_GOLDFISH_ROLES:
+    if is_goldfish:
         for cid, _ in matches:
             store.mark_rotated(cid)
         return None
     return _check_elephant_candidates(store, st_file, matches, canonical)
+
+
+def _rewrite_colliding_goldfish_name(raw_name: str, canonical: str, parent_cid: str) -> str:
+    if canonical not in EPHEMERAL_GOLDFISH_ROLES or not raw_name:
+        return raw_name
+    stations = StationStore(effective_stations_file()).load().get_stations()
+    used_handles = _collect_non_terminated_handles(stations, parent_cid)
+    if raw_name not in set(used_handles):
+        return raw_name
+    return allocate_goldfish_handle(raw_name, used_handles)
+
+
+def _build_swarm_allow_response(
+    raw_name: str, canonical: str, args: Dict[str, Any], parent_cid: str
+) -> Dict[str, Any]:
+    effective_name = _rewrite_colliding_goldfish_name(raw_name, canonical, parent_cid)
+    overwritten = _resolve_swarm_ssot_preload(raw_name, args)
+    if effective_name != raw_name:
+        merged = dict(overwritten) if overwritten is not None else dict(args)
+        merged["name"] = effective_name
+        overwritten = merged
+    if "brief" in args and canonical:
+        merged = dict(overwritten) if overwritten is not None else dict(args)
+        merged["brief"] = attach_station_token(str(merged.get("brief") or ""), canonical)
+        return {"decision": "allow", "overwrite": merged}
+    return {"decision": "allow", "overwrite": overwritten} if overwritten is not None else {"decision": "allow"}
 
 
 def _handle_swarm_guard(args: Dict[str, Any], parent_cid: str) -> Optional[Dict[str, Any]]:
@@ -150,12 +208,7 @@ def _handle_swarm_guard(args: Dict[str, Any], parent_cid: str) -> Optional[Dict[
     deny_res = _evaluate_swarm_anti_graveyard(raw_name, canonical, args, parent_cid)
     if deny_res is not None:
         return deny_res
-    overwritten = _resolve_swarm_ssot_preload(raw_name, args)
-    if "brief" in args and canonical:
-        merged = dict(overwritten) if overwritten is not None else dict(args)
-        merged["brief"] = attach_station_token(str(merged.get("brief") or ""), canonical)
-        return {"decision": "allow", "overwrite": merged}
-    return {"decision": "allow", "overwrite": overwritten} if overwritten is not None else {"decision": "allow"}
+    return _build_swarm_allow_response(raw_name, canonical, args, parent_cid)
 
 
 def _matches_swarm_handle_or_role(cid: str, info: Dict[str, Any], norm_name: str, canonical: str) -> bool:

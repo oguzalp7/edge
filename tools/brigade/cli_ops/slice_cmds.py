@@ -43,6 +43,7 @@ def cmd_start_slice(args: argparse.Namespace) -> int:
         issue_number=getattr(args, "issue", None), parent_issue=getattr(args, "parent_issue", None),
         offline=bool(getattr(args, "offline", False)),
         allow_overlap=bool(getattr(args, "allow_overlap", False)),
+        tier=getattr(args, "tier", "auto"),
     )
     if not ok:
         print(f"❌ {msg}")
@@ -118,4 +119,21 @@ def cmd_confirm_merge(args: argparse.Namespace) -> int:
     offline = bool(getattr(args, "offline", False))
     ok, msg = fsm.confirm_merge(offline=offline) if offline else fsm.confirm_merge()
     print(f"✅ {msg}" if ok else f"❌ {msg}")
+    return 0 if ok else 1
+
+
+def cmd_fast_close(args: argparse.Namespace) -> int:
+    """Cleanly exit an active slice without PR or Examiner ceremony."""
+    fsm, err_rc = open_brigade_fsm(args)
+    if err_rc is not None:
+        return err_rc
+    ok, msg = fsm.fast_close(
+        reason=getattr(args, "reason", "Fast-closed after research/triage"),
+        applied=bool(getattr(args, "applied", False)),
+        force=bool(getattr(args, "force", False)),
+    )
+    if getattr(args, "json", False):
+        print(json.dumps({"success": ok, "message": msg}, indent=2))
+    else:
+        print(f"✅ {msg}" if ok else f"❌ {msg}")
     return 0 if ok else 1
