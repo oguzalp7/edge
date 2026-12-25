@@ -48,6 +48,7 @@ COMMAND_MAP: Dict[str, Tuple[str, str]] = {
     "seal-refactor": ("tools.brigade.cli_ops.refactor_cmds", "cmd_seal_refactor"),
     "distill": ("tools.brigade.cli_ops.qa_tier_cmds", "cmd_distill"),
     "qa-inspect": ("tools.brigade.cli_ops.qa_tier_cmds", "cmd_qa_inspect"),
+    "triage-e2e": ("tools.brigade.cli_ops.qa_tier_cmds", "cmd_triage_e2e"),
     "prototype": ("tools.brigade.cli_ops.qa_tier_cmds", "cmd_prototype"),
     "tier": ("tools.brigade.cli_ops.qa_tier_cmds", "cmd_tier"),
 }

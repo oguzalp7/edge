@@ -17,15 +17,14 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
    - When referencing active Lavish prototype sessions, surface both `local_url` and any `[PUBLIC PREVIEW]` `public_url`.
    - If scenario mutates data, query baseline database/API state via shell (`run_command`).
 
-2. Step 2: Browser Subagent Delegation:
-   - Delegate physical browser interactions to the built-in browser subagent:
-     `invoke_subagent(TypeName="browser", Model="flash", Role="Browser Automation Subagent", Prompt="...")`
-   - Instruct it to navigate to {target_route}, read the staged Lavish reference, execute actions, and capture screenshots.
+2. Step 2: Playwright E2E & Smoke Execution (System Chrome):
+   - Primary engine: `@playwright/test` (`npx playwright test` with `CHROME_BIN` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, watchable `--headed`/`--ui`, `trace: 'retain-on-failure'`) plus `tools/brigade/smoke_routes.py`.
+   - In Swarm QA, do NOT mandate unavailable `TypeName="browser"` / `Model="flash"` subagents; execute Playwright directly via `run_command` against {target_route}, read the staged Lavish reference, and capture screenshots.
+   - Optional ad-hoc inspection: `chrome-devtools-axi` / `chrome-devtools-mcp` (only when available for visual/Fiber/Lighthouse inspection), never a hard blocker.
    - On completion, cross-verify visited URLs and screenshot paths against host-injected `BROWSER_HOST_FACTS`.
 
 3. Step 3: State Persistence & Reload Verification:
-   - Message the browser subagent (`send_message`) to perform a physical page reload (`page.reload`).
-   - Confirm that user state persists in the DOM post-reload.
+   - Perform a physical page reload (`page.reload`) in Playwright and confirm user state persists in the DOM post-reload.
    - Run shell command (`run_command`) to verify persistent database records (DB Cross-Check).
    - Both DOM reload and DB check MUST pass for `persistence_verified: true`.
 

@@ -17,6 +17,10 @@ Full-stack preset extending `typescript` with Next.js App Router, Drizzle ORM `M
 - **Domain Purity (`RAW_TH_PATTERN`, `CANONICAL_ARRAY_PATTERN`):** Never hardcode `CANONICAL_*` arrays or static `<th>` table headers in JSX; source domain terms from server/DB dictionaries.
 - **Dual-Theme & A11y (`BG_WHITE_NO_DARK_PATTERN`, `ICON_X_BUTTON_NO_ARIA_PATTERN`):** Pair every `bg-white` with `dark:` (`dark:bg-*`), give every icon-only `<X>` button a descriptive `aria-label`, bind `<label>` to inputs, and keep `diff_image.py <= 0.15%`.
 
-## 4. Coolify Two-Tier Delivery (`development -> staging -> production`)
+## 4. E2E & Smoke Verification (`@playwright/test` + System Chrome)
+- Canonical engine: `@playwright/test` with System Chrome (`CHROME_BIN`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, `--headed`/`--ui`, `trace: 'retain-on-failure'`) + `smoke-routes`.
+- Apply the **6-Trigger E2E Rubric** (`brigade triage-e2e`) and append to existing Golden Journey specs rather than proliferating single-feature E2E files. `chrome-devtools-axi`/`mcp` are optional ad-hoc visual/Fiber/Lighthouse helpers.
+
+## 5. Coolify Two-Tier Delivery (`development -> staging -> production`)
 - **Tier 1 (`1 Spec = 1 PR -> development`):** Slice worktrees land fast-forward (`git merge --ff-only`) or via per-spec `ship/<slug>` PRs into `development`.
 - **Tier 2 (`Release PR: development -> staging`):** Run `smoke-routes` + diff-scoped `security-audit`, then `prepare-ship . --base staging --require-smoke`; merging `development -> staging` triggers Coolify deployment before promoting `staging -> production`.

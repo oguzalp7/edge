@@ -60,6 +60,13 @@ def register_qa_tier_parsers(subparsers: Any) -> None:
     p_qa.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_qa.add_argument("--offline", action="store_true", help="Use local tracker backend")
 
+    p_e2e = subparsers.add_parser("triage-e2e", help="Evaluate deterministic 6-trigger E2E rubric")
+    p_e2e.add_argument("repo", nargs="?", default=".", help="Path to target repository (default: .)")
+    p_e2e.add_argument("--files", default="", help="Comma-separated changed file paths")
+    p_e2e.add_argument("--spec", default="", help="Spec file path or inline specification text")
+    p_e2e.add_argument("--live-rca", action="store_true", help="Flag live production RCA regression")
+    p_e2e.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+
     p_proto = subparsers.add_parser("prototype", help="Lavish-axi interactive UI prototype bridge")
     p_proto.add_argument("repo", help="Path to target repository")
     p_proto.add_argument("--action", required=True, choices=["serve", "poll", "stop", "status"], help="Prototype action")

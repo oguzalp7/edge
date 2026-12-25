@@ -22,7 +22,8 @@ Evrensel araç hiyerarşisi, izolasyon ve standart protokolü (tüm çalışma a
 - **B. GitHub:** `gh-axi` -> `gh` -> `github-mcp-server`.
 
 ### 🌐 C. Visual QA & Browser
-- E2E QA tüm platformlarda built-in `browser` subagent ile yürütülür; görsel eşlik/Fiber için `chrome-devtools-axi` -> `chrome-devtools-mcp` -> `browser` fallback uygulanır (`agents/qa-engineer.md`).
+- Tek kanonik E2E ve smoke motoru `@playwright/test` + System Chrome (`CHROME_BIN`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, watchable `--headed`/`--ui`, `trace: 'retain-on-failure'`); 6-tetikleyici E2E triyajı `brigade triage-e2e` ile yapılır (`agents/qa-engineer.md`, `agents/spec-writer.md`).
+- `chrome-devtools-axi` / `chrome-devtools-mcp` yalnızca isteğe bağlı ad-hoc görsel/Fiber/Lighthouse incelemesi içindir; eski gömülü otomasyon runner'ları emekliye ayrılmıştır.
 
 ---
 

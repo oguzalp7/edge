@@ -17,10 +17,10 @@ _EXAMINER_ALLOWED = frozenset({
 })
 _WORKER_ALLOWED = frozenset({"advance", "status", "ticket", "escalate", "graph", "stations", "help"})
 _WORKER_EXTRA_ALLOWED: Dict[str, FrozenSet[str]] = {
-    "QA_ENGINEER": frozenset({"qa-inspect", "add-finding", "clear-findings"}),
+    "QA_ENGINEER": frozenset({"qa-inspect", "triage-e2e", "add-finding", "clear-findings"}),
     "SURGEON": frozenset({"seal-refactor"}),
 }
-_PLANNING_ALLOWED = frozenset({"status", "ticket", "escalate", "prototype", "critique-spec", "graph", "stations", "help"})
+_PLANNING_ALLOWED = frozenset({"status", "ticket", "escalate", "prototype", "critique-spec", "triage-e2e", "graph", "stations", "help"})
 _PLANNING_ROLES = frozenset({"SPEC_WRITER", "RESEARCHER", "SPEC_CRITIC"})
 _WORKER_ROLES = frozenset({"SEAM_ARCHITECT", "CODER", "SURGEON", "QA_ENGINEER"})
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
