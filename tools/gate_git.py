@@ -1,10 +1,13 @@
 """Git diff, navigation, and ghost-root helpers for Edge Verification Gate."""
 
 import json
+import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from tools.gate_static import GateResult, is_eligible_prod_path
+
+_DIFF_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 def _collect_norm_paths(stdout: str, seen: Dict[str, None]) -> None:
@@ -34,6 +37,54 @@ def get_changed_rel_paths(target_repo: Path, run_cmd: Any, base_ref: str = "HEAD
         if u_code == 0 and u_out:
             _collect_norm_paths(u_out, seen)
     return list(seen.keys()), eff_base, ""
+
+
+def _parse_diff_added_lines(diff_text: str) -> Dict[str, Optional[Set[int]]]:
+    result: Dict[str, Optional[Set[int]]] = {}
+    current_path: Optional[str] = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            raw = line[4:].strip()
+            if raw == "/dev/null":
+                current_path = None
+                continue
+            current_path = raw[2:] if raw.startswith("b/") else raw
+            current_path = current_path.replace("\\", "/").lstrip("./")
+            result.setdefault(current_path, set())
+            continue
+        if current_path is None:
+            continue
+        match = _DIFF_HUNK_HEADER_RE.match(line)
+        if not match:
+            continue
+        start = int(match.group(1))
+        count = int(match.group(2)) if match.group(2) is not None else 1
+        bucket = result.get(current_path)
+        if bucket is not None and count > 0:
+            bucket.update(range(start, start + count))
+    return result
+
+
+def get_changed_lines_by_file(
+    target_repo: Path, run_cmd: Any, base_ref: str = "HEAD~1"
+) -> Dict[str, Optional[Set[int]]]:
+    """Return {rel_path: set_of_changed_1based_lines_or_None_for_untracked} using git diff -U0."""
+    code, stdout, _ = run_cmd(["git", "diff", "-U0", base_ref])
+    if code != 0:
+        code, stdout, _ = run_cmd(["git", "diff", "-U0", "HEAD"])
+        if code != 0:
+            code, stdout, _ = run_cmd(["git", "diff", "-U0"])
+            if code != 0:
+                stdout = ""
+    changed = _parse_diff_added_lines(stdout)
+    if (target_repo / ".git").exists():
+        u_code, u_out, _ = run_cmd(["git", "ls-files", "--others", "--exclude-standard"])
+        if u_code == 0 and u_out:
+            untracked: Dict[str, None] = {}
+            _collect_norm_paths(u_out, untracked)
+            for rel_path in untracked:
+                changed[rel_path] = None
+    return changed
 
 
 def get_modified_files(target_repo: Path, run_cmd: Any, base_ref: Optional[str] = None) -> Optional[List[Path]]:

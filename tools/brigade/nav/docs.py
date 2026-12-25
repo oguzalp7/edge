@@ -3,7 +3,13 @@
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from tools.brigade.nav.constants import _GLOSSARY_CANDIDATES, _INDEX_CANDIDATES, _MD_SEP_RE
+from tools.brigade.nav.constants import (
+    _GLOSSARY_CANDIDATES,
+    _INDEX_CANDIDATES,
+    _MD_SEP_RE,
+    matches_tracked_paths,
+    parse_context_v1_2,
+)
 from tools.brigade.nav.stale import _annotate_stale_links
 
 def _find_first_existing(repo_root: Path, candidates: Tuple[str, ...]) -> Optional[Path]:
@@ -97,3 +103,39 @@ def _extract_glossary_rows(repo_root: Path, tokens: Set[str], limit: int = 4) ->
             if len(matched) >= limit:
                 break
     return matched
+
+
+def _collect_matched_contracts(meta: object, rel_paths: List[str], dom_clean: str) -> List[str]:
+    domain_globs: Dict[str, List[str]] = getattr(meta, "domain_globs", {})
+    domain_contracts: Dict[str, List[str]] = getattr(meta, "domain_contracts", {})
+    collected: List[str] = []
+    for dom_name, globs in domain_globs.items():
+        if not ((dom_clean and dom_name.lower() == dom_clean) or matches_tracked_paths(rel_paths, globs)):
+            continue
+        for c_path in domain_contracts.get(dom_name, []):
+            if c_path not in collected:
+                collected.append(c_path)
+    return collected
+
+
+def _extract_v1_2_context_pointers(repo_root: Path, rel_paths: List[str], dom_clean: str) -> List[str]:
+    """Returns up to 2 compact v1.2 pointer lines: Contracts: and Observability:."""
+    context_file = repo_root / "CONTEXT.md"
+    if not context_file.is_file():
+        return []
+    try:
+        meta = parse_context_v1_2(context_file.read_text(encoding="utf-8-sig", errors="replace"))
+    except Exception:
+        return []
+    if meta is None:
+        return []
+    pointers: List[str] = []
+    contracts = _collect_matched_contracts(meta, rel_paths, dom_clean)
+    if contracts:
+        pointers.append(f"Contracts: {', '.join(contracts)}")
+    obs_rows: List[Tuple[str, str, str]] = getattr(meta, "observability_rows", [])
+    if obs_rows:
+        top_names = [row[0].strip("`").strip() for row in obs_rows[:3] if row[0].strip("`").strip()]
+        if top_names:
+            pointers.append(f"Observability: CONTEXT.md#observability-surface ({', '.join(top_names)})")
+    return pointers

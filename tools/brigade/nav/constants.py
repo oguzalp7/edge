@@ -11,12 +11,16 @@ except ImportError:  # pragma: no cover - standalone fallback
 
 try:
     from tools.drift.models import (
+        ContextV12Meta,
         matches_tracked_paths,
         parse_canonical_domain_doc,
         parse_context_glossary,
+        parse_context_v1_2,
         parse_domain_frontmatter,
     )
 except ImportError:  # pragma: no cover - lightweight stdlib fallback
+    ContextV12Meta = None  # type: ignore[assignment,misc]
+
     def parse_domain_frontmatter(markdown_text: str, fallback_domain: str = "") -> Tuple[str, List[str], str]:
         if not markdown_text.startswith("---"):
             return fallback_domain, [], markdown_text
@@ -28,6 +32,9 @@ except ImportError:  # pragma: no cover - lightweight stdlib fallback
 
     def parse_context_glossary(markdown_text: str) -> Tuple[Dict[str, List[str]], List[str]]:
         return {}, []
+
+    def parse_context_v1_2(markdown_text: str) -> object:
+        return None
 
     def matches_tracked_paths(changed_files: List[str], tracked_paths: List[str]) -> List[str]:
         return []

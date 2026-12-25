@@ -4,14 +4,25 @@ Authoritative self-ontology for the `edge` plugin repository.
 
 ## Domain Map
 
-| Domain | Paths | Owner |
+| Domain | Paths | Owner | Contracts |
+| :--- | :--- | :--- | :--- |
+| `orchestration` | `skills/edge-orchestrator/**`, `skills/edge-pro/**`, `skills/edge-ultra/**`, `profiles/**`, `skills/edge-agentecho/**`, `skills/edge-technical-writing/**`, `skills/edge-gnhf/**`, `rules/**`, `agents/orchestrator.md`, `agents/spec-writer.md`, `agents/spec-critic.md`, `agents/researcher.md`, `tools/brigade/orchestrator_guard.py`, `tools/brigade/guard/**`, `tools/brigade/stations.py`, `tools/brigade/station_*.py`, `tools/brigade/spec_critic.py`, `tools/brigade/tier.py`, `tools/gnhf/**`, `hooks/**`, `hooks.json` | @edge-orchestration | `rules/context-system.md` |
+| `brigade` | `tools/cli.py`, `tools/node/**`, `scripts/setup-node.*`, `tools/brigade/cli.py`, `tools/brigade/cli_ops/**`, `tools/brigade/fsm.py`, `tools/brigade/fsm_ops/**`, `tools/brigade/slice_store.py`, `tools/brigade/slice_guards.py`, `tools/brigade/locks.py`, `tools/brigade/proof_verifier.py`, `tools/brigade/models.py`, `tools/brigade/worktree.py`, `tools/brigade/worktree_git.py`, `tools/brigade/prototype.py`, `tools/brigade/prototype_tunnel.py`, `tools/brigade/tunnel*.py`, `tools/brigade/flight_recorder.py`, `tools/brigade/flight_*.py`, `tools/brigade/navigation.py`, `tools/brigade/nav/**`, `tools/brigade/tasks_bridge.py`, `tools/brigade/tracker_hooks.py`, `tools/brigade/tier_*.py`, `tools/brigade/refactor_receipt.py`, `tools/brigade/receipt_*.py`, `tools/tracker/**`, `tools/common/**`, `tools/doctor/**`, `bin/**`, `pyproject.toml`, `skills/edge-brigade/**`, `skills/edge-core-refactor/**`, `skills/edge-ui-refactor/**`, `agents/seam-architect.md`, `agents/coder.md`, `agents/surgeon.md` | @edge-brigade | - |
+| `distill` | `tools/distill/**`, `tools/brigade/distill.py`, `skills/edge-distill/**` | @edge-distill | - |
+| `drift` | `tools/drift/**`, `skills/edge-drift/**` | @edge-drift | `rules/context-system.md` |
+| `quality-gates` | `tools/gate.py`, `tools/gate_*.py`, `tools/rules.py`, `tools/audit/**`, `tools/ui_audit/**`, `tools/test_audit/**`, `tools/radar/**`, `tools/mutator/**`, `tools/brigade/qa_fiber.py`, `tools/brigade/qa_fiber_*.py`, `tools/brigade/security_audit.py`, `tools/brigade/security/**`, `tools/brigade/smoke_routes.py`, `tools/brigade/smoke/**`, `skills/edge-audit/**`, `skills/edge-ui-audit/**`, `skills/edge-tests-audit-typescript/**`, `skills/edge-radar/**`, `skills/edge-mutator/**`, `skills/edge-security-audit/**`, `agents/examiner.md`, `agents/qa-engineer.md` | @edge-quality | - |
+| `delivery` | `tools/brigade/ship_prep.py`, `tools/brigade/ship/**`, `tools/brigade/ship_tracker.py`, `skills/edge-ship/**`, `skills/edge-no-mistakes/**` | @edge-delivery | - |
+
+## Observability Surface
+
+| Surface | Location / Command | Notes |
 | :--- | :--- | :--- |
-| `orchestration` | `skills/edge-orchestrator/**`, `skills/edge-pro/**`, `skills/edge-ultra/**`, `profiles/**`, `skills/edge-agentecho/**`, `skills/edge-technical-writing/**`, `skills/edge-gnhf/**`, `rules/**`, `agents/orchestrator.md`, `agents/spec-writer.md`, `agents/spec-critic.md`, `agents/researcher.md`, `tools/brigade/orchestrator_guard.py`, `tools/brigade/guard/**`, `tools/brigade/stations.py`, `tools/brigade/station_*.py`, `tools/brigade/spec_critic.py`, `tools/brigade/tier.py`, `tools/gnhf/**`, `hooks/**`, `hooks.json` | @edge-orchestration |
-| `brigade` | `tools/cli.py`, `tools/node/**`, `scripts/setup-node.*`, `tools/brigade/cli.py`, `tools/brigade/cli_ops/**`, `tools/brigade/fsm.py`, `tools/brigade/fsm_ops/**`, `tools/brigade/slice_store.py`, `tools/brigade/slice_guards.py`, `tools/brigade/locks.py`, `tools/brigade/proof_verifier.py`, `tools/brigade/models.py`, `tools/brigade/worktree.py`, `tools/brigade/worktree_git.py`, `tools/brigade/prototype.py`, `tools/brigade/prototype_tunnel.py`, `tools/brigade/tunnel*.py`, `tools/brigade/flight_recorder.py`, `tools/brigade/flight_*.py`, `tools/brigade/navigation.py`, `tools/brigade/nav/**`, `tools/brigade/tasks_bridge.py`, `tools/brigade/tracker_hooks.py`, `tools/brigade/tier_*.py`, `tools/brigade/refactor_receipt.py`, `tools/brigade/receipt_*.py`, `tools/tracker/**`, `tools/common/**`, `tools/doctor/**`, `bin/**`, `pyproject.toml`, `skills/edge-brigade/**`, `skills/edge-core-refactor/**`, `skills/edge-ui-refactor/**`, `agents/seam-architect.md`, `agents/coder.md`, `agents/surgeon.md` | @edge-brigade |
-| `distill` | `tools/distill/**`, `tools/brigade/distill.py`, `skills/edge-distill/**` | @edge-distill |
-| `drift` | `tools/drift/**`, `skills/edge-drift/**` | @edge-drift |
-| `quality-gates` | `tools/gate.py`, `tools/gate_*.py`, `tools/rules.py`, `tools/audit/**`, `tools/ui_audit/**`, `tools/test_audit/**`, `tools/radar/**`, `tools/mutator/**`, `tools/brigade/qa_fiber.py`, `tools/brigade/qa_fiber_*.py`, `tools/brigade/security_audit.py`, `tools/brigade/security/**`, `tools/brigade/smoke_routes.py`, `tools/brigade/smoke/**`, `skills/edge-audit/**`, `skills/edge-ui-audit/**`, `skills/edge-tests-audit-typescript/**`, `skills/edge-radar/**`, `skills/edge-mutator/**`, `skills/edge-security-audit/**`, `agents/examiner.md`, `agents/qa-engineer.md` | @edge-quality |
-| `delivery` | `tools/brigade/ship_prep.py`, `tools/brigade/ship/**`, `tools/brigade/ship_tracker.py`, `skills/edge-ship/**`, `skills/edge-no-mistakes/**` | @edge-delivery |
+| `Flight Recorder` | `tools/brigade/flight_recorder.py` | Bounded per-slice telemetry and learnings journal |
+| `Heat Sentinel` | `tools/brigade/guard/transcript_scanner.py` | Live context-heat zone tracking and debounced warnings |
+| `Gate CLI` | `uv run --no-project python tools/gate.py . --base main` | Deterministic static, complexity, observability, and type gates |
+| `Drift CLI` | `uv run --no-project python tools/drift/cli.py check .` | Zero-token ontology and tracked-path drift verification |
+| `Doctor Preflight` | `uv run --no-project python tools/doctor/cli.py check` | Cross-OS toolchain, hook integrity, and machine config diagnostics |
+| `Brigade Status` | `uv run --no-project python tools/brigade/cli.py status` | Active slice FSM state, locks, and cache-hit telemetry |
 
 ## Closed Concept Glossary
 
@@ -77,3 +88,6 @@ Authoritative self-ontology for the `edge` plugin repository.
 | `per-slice-state-store` | `resolve_slice_ref`, `finalize_slice_record`, `migrate_legacy_brigade_if_needed` (`tools/brigade/slice_store.py`) | Primary-root isolated per-slice state and checkpoint storage with 3-tier `--slice` resolution, legacy migration, and locked terminal history compaction |
 | `slice-admission-guard` | `admit_and_claim_slice`, `release_slice_claim`, `AdmissionResult` (`tools/brigade/slice_guards.py`) | Locked atomic admission enforcing concurrency cap, unconditional identity uniqueness, normalized file-overlap checks, and undeclared-scope warnings |
 | `self-healing-file-locks` | `acquire_merge_lock`, `acquire_qa_lock`, `read_active_locks` (`tools/brigade/locks.py`) | Stdlib exclusive lockfiles with dead-process/TTL merge reclaim, slice-owned QA slot locking, and deterministic auto-release on state exit |
+| `observability-surface` | `parse_context_v1_2`, `ContextV12Meta` (`tools/drift/domain_doc.py`, `tools/brigade/nav/docs.py`) | Optional v1.2 pointer table indexing runtime logs, telemetry, health probes, and diagnostic commands inside bounded navigation |
+| `observability-hygiene-gate` | `find_observability_hygiene_violations`, `check_observability_hygiene` (`tools/gate_static.py`, `tools/gate_checks.py`) | Unconditional diff-scoped gate rejecting empty TS/JS catch blocks and silent Python broad except handlers |
+| `python-type-annotation-gate` | `find_python_annotation_violations`, `check_python_type_annotations` (`tools/gate_static.py`, `tools/gate_checks.py`) | Unconditional diff-scoped stdlib AST gate requiring explicit param and return annotations on changed public Python functions |

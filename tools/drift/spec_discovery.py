@@ -7,11 +7,13 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 
 from tools.common.paths import normalize_target_path
 from tools.drift.models import (
+    ContextV12Meta,
     DomainContract,
     DriftCheckResult,
     SpecDiscoveryReport,
     parse_canonical_domain_doc,
     parse_context_glossary,
+    parse_context_v1_2,
     parse_domain_frontmatter,
 )
 from tools.drift.spec_archive import archive_ephemeral_spec
@@ -93,12 +95,17 @@ def discover_specs(repo_path: Union[Path, str], include_cached_issues: bool = Tr
     return SpecDiscoveryReport(domain_contracts=domain_contracts, ephemeral_candidates=sorted(ephemeral_candidates))
 
 
-def _load_context_domain_globs(norm_repo: Path) -> Tuple[Dict[str, List[str]], List[str], bool]:
+def _load_context_v1_2(norm_repo: Path) -> Tuple[ContextV12Meta, bool]:
     context_path = norm_repo / "CONTEXT.md"
     if not context_path.is_file():
-        return {}, [], False
-    domain_globs, concept_ids = parse_context_glossary(context_path.read_text(encoding="utf-8-sig", errors="replace"))
-    return domain_globs, concept_ids, True
+        return ContextV12Meta(), False
+    meta = parse_context_v1_2(context_path.read_text(encoding="utf-8-sig", errors="replace"))
+    return meta, True
+
+
+def _load_context_domain_globs(norm_repo: Path) -> Tuple[Dict[str, List[str]], List[str], bool]:
+    meta, has_context = _load_context_v1_2(norm_repo)
+    return meta.domain_globs, meta.concept_ids, has_context
 
 
 def _load_domain_contract(
