@@ -86,9 +86,10 @@ For each proposed invariant:
 Present each proposal to the human captain as a **4-Line Commander Decision Card** (if any line is unclear or lacks concrete evidence, mark **`REJECT`** by default):
 
 - **What failed:** `<concrete telemetry failure or escape + evidence citation>`
-- **1-line rule diff:** `<exact Channel A line/budget diff or Channel B frontier-axi/tasks-axi delta>`
+- **1-line rule diff:** `<exact Channel A line/budget diff or Channel B executable gate/linter/hook/test delta>`
 - **Real risk if rejected:** `<specific defect class that recurs without this change>`
 - **Possible conflict:** `<overlapping rule/domain invariant, or "None"; unclear -> REJECT>`
+- **Determinize-First / Prose Demotion check:** If `mode=DETERMINIZE_FIRST`, route to the executable channel (`tools/rules.py` `gate_rule`, `linter`, `hook`, or `test`) and propose deleting any redundant prose line instead of appending to `.md`.
 
 **Delivery Channels:**
 - **Channel A (Prose, Rubrics & Context Pointers):** Apply approved diffs directly to `.edge/stations/<role>.md`, `coding_standards.md`, `docs/<domain>/DOMAIN.md`, or plugin `agents/<role>.md`. When promoting a candidate, execute:

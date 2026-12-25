@@ -22,9 +22,11 @@ def cmd_candidates(args: argparse.Namespace) -> int:
             rule_text=rule, target_role=getattr(args, "role", "coder"),
             project_path=str(normalize_target_path(getattr(args, "project", "."))),
         )
-        print(f"Recorded candidate {cand.candidate_id}: {cand.status}")
+        channel_info = f" channel={cand.target_channel}" if cand.target_channel else ""
+        print(f"Recorded candidate {cand.candidate_id}: {cand.status} mode={cand.enforcement_mode}{channel_info}")
         return 0
-    cands, fmt = pool.list_candidates(), getattr(args, "format", "toon")
+    det_only = bool(getattr(args, "determinize_only", False))
+    cands, fmt = pool.list_candidates(determinize_only=det_only), getattr(args, "format", "toon")
     if fmt == "json":
         print(json.dumps([c.to_dict() for c in cands], indent=2))
     elif fmt == "toon":
@@ -32,7 +34,8 @@ def cmd_candidates(args: argparse.Namespace) -> int:
             print(c.to_toon())
     else:
         for c in cands:
-            print(f"{c.candidate_id} [{c.status}] ({c.target_role}): {c.rule_text}")
+            ch = f" channel={c.target_channel}" if c.target_channel else ""
+            print(f"{c.candidate_id} [{c.status}] ({c.target_role}) mode={c.enforcement_mode}{ch}: {c.rule_text}")
     return 0
 
 
