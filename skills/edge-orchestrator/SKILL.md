@@ -34,6 +34,7 @@ suggested_skills:
    - **Cross-OS Çalıştırma & İstasyon Sahipliği:** Prototipin serve edilmesi ve dinleme döngüsü `brigade prototype <repo> --action serve|poll` (`tools/brigade/prototype.py`: `lavish-axi` $\rightarrow$ `npx --yes lavish-axi` $\rightarrow$ HTML `file://` artifact + `ask_question` fallback; `--no-tunnel` ile kapatılmadıkça `local_url` ile birlikte `[PUBLIC PREVIEW]` `public_url` de sunulur) üzerinden `spec_writer` tarafından yürütülür. Böylece arayüz revizyonları Orkestratör'ün yeşil alan bağlamını kirletmez.
    - **Onaylı Paket Olmadan İlerleyemez:** `spec_writer`'dan insan onaylı (`session_ended: true` veya onaylı artifact) nihai şartname paketi teslim alınmadan kodlama fazına (`seam_architect` / `coder`) geçilmez.
    - **Çoklu Prototip / Mock Seçimi (Variants):** Birden fazla prototip veya tasarım alternatifi (Variant A/B) istendiğinde, kullanıcı Lavish veya artifact önizlemesi üzerinden tercihini netleştirmeden tekil bir tasarım uygulanamaz.
+   - **Stale-Elephant Rotation (`/compact` / Doktrin Güncellemesi):** `/compact` veya `agents/*.md` doktrin güncellemesi sonrasında `RED` veya stale durumdaki Fil istasyonları (`spec_writer`, `qa_engineer`, `coder` vb.) `kill` + taze `add` ile yenilenerek güncel `agents/*.md` kurallarını yeniden okur.
 
 
 4. **Kadro Yönetimi & İstasyon Yeniden Kullanım Protokolü (Station Dispatcher):**
@@ -84,8 +85,9 @@ brigade register <repo_path> --role qa_engineer --conversation-id <id> --model g
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>
 
-# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; --tier {auto,trivial,standard,critical})
+# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; --tier {auto,trivial,standard,critical}; E2E kararı `brigade triage-e2e` ile otomatik hesaplanıp banner'da gösterilir)
 brigade start-slice <repo_path> --name <slice-adi> --track feature --tier auto --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
+brigade triage-e2e <repo_path> --expected-files "<paths>" --spec "<spec_path>"
 
 # 4b. Araştırma / Cerrahi Öncesi Temiz Çıkış Rampası (Post-Research Exit Ramp; PR/Examiner olmadan kapat)
 brigade fast-close <repo_path> --slice <slice-adi> --reason "<gerekçe>" [--applied]

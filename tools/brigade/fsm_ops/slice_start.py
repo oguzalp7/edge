@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Tuple, Dict, Any, Optional, List, Set
 import re
 
+from tools.brigade.e2e_rubric import evaluate_e2e_rubric
 from tools.brigade.flight_recorder import FlightRecorder
 from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_TIMEOUT_SECONDS, YELLOW_HEAT_THRESHOLD, call_facade, should_lease_worktree
 from tools.brigade.fsm_ops.spec_expected import _extract_spec_expected_files
@@ -141,6 +142,16 @@ class FsmSliceStartMixin:
         branch_name = f"{'feat' if track == 'feature' else 'refactor'}/{clean_name}"
         return clean_name, eff_domain, ticket_id, branch_name
 
+    def _read_spec_text(self, eff_spec: Optional[str]) -> str:
+        if not eff_spec:
+            return ""
+        spec_fp = Path(eff_spec)
+        if not spec_fp.is_absolute():
+            spec_fp = self.target_repo / spec_fp
+        if not spec_fp.is_file():
+            return ""
+        return spec_fp.read_text(encoding="utf-8", errors="replace")
+
     def _finish_admitted_slice(
         self, name: str, clean_name: str, eff_domain: str, ticket_id: str, branch_name: str,
         track: str, target_file: str, test_seam_command: str, allow_schema_migration: bool,
@@ -165,6 +176,11 @@ class FsmSliceStartMixin:
             test_seam_command, allow_schema_migration, eff_exp, eff_spec, lavish_path,
             require_qa, eff_issue, eff_parent, offline, all_c, tier=eff_tier,
         )
+        e2e_paths = eff_exp or ([target_file] if target_file else [])
+        e2e_verdict = evaluate_e2e_rubric(paths=e2e_paths, spec_text=self._read_spec_text(eff_spec))
+        ticket.e2e_required = bool(e2e_verdict["e2e_required"])
+        ticket.e2e_triggers = list(e2e_verdict["triggers"])
+        ticket.e2e_tier = str(e2e_verdict["test_tier"])
         ok_wt, wt_msg, wt_err = self._lease_slice_worktree(ticket, auto_lease_worktree, branch_name)
         if not ok_wt:
             release_slice_claim(admission.claim_path)

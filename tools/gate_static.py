@@ -10,6 +10,7 @@ from tools.rules import (
     BG_WHITE_NO_DARK_PATTERN,
     EMPTY_CATCH_PATTERN,
     ICON_X_BUTTON_NO_ARIA_PATTERN,
+    LEGACY_PUPPETEER_PATTERN,
     MOCK_FALLBACK_PATTERN,
     NEXT_FORCE_DYNAMIC_EXPORT_PATTERN,
     NEXT_SERVER_DB_IMPORT_PATTERN,
@@ -18,6 +19,7 @@ from tools.rules import (
 )
 
 PRODUCTION_CODE_SUFFIXES: Tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".py")
+OBSERVABILITY_JS_SUFFIXES: Tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 ACTION_CODE_SUFFIXES: Tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _NON_DIRECTIVE_COMMENT_RE = re.compile(r"//(?!\s*@ts-(?:ignore|expect-error|nocheck)\b)[^\n]*")
 _BG_WHITE_TOKEN_RE = re.compile(r"(?<![-\w])bg-white\b")
@@ -262,16 +264,33 @@ def _find_py_silent_except_violations(
     return hits
 
 
+def _find_legacy_puppeteer_violations(
+    rel_path: str, content: str, changed_lines: Optional[Set[int]]
+) -> List[str]:
+    hits: List[str] = []
+    for idx, line in enumerate(content.splitlines(), start=1):
+        if changed_lines is not None and idx not in changed_lines:
+            continue
+        if LEGACY_PUPPETEER_PATTERN.search(line):
+            hits.append(
+                f"{rel_path}:{idx} - Legacy puppeteer import detected; migrate to `@playwright/test` with `CHROME_BIN`."
+            )
+    return hits
+
+
 def find_observability_hygiene_violations(
     rel_path: str, content: str, changed_lines: Optional[Set[int]] = None
 ) -> List[str]:
-    """Flag empty TS/JS catch blocks and silent Python broad except handlers on changed lines."""
+    """Flag empty TS/JS catch blocks, silent Python broad except handlers, and legacy puppeteer imports on changed lines."""
     norm = rel_path.strip().replace("\\", "/").lstrip("./")
     if is_excluded_non_prod_path(norm):
         return []
     suffix = Path(norm).suffix.lower()
-    if suffix in (".ts", ".tsx", ".js", ".jsx"):
-        return _find_ts_empty_catch_violations(norm, content, changed_lines)
+    if suffix in OBSERVABILITY_JS_SUFFIXES:
+        hits = _find_legacy_puppeteer_violations(norm, content, changed_lines)
+        if suffix in (".ts", ".tsx", ".js", ".jsx"):
+            hits.extend(_find_ts_empty_catch_violations(norm, content, changed_lines))
+        return hits
     if suffix == ".py":
         return _find_py_silent_except_violations(norm, content, changed_lines)
     return []

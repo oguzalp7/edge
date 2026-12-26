@@ -6,6 +6,7 @@ from typing import Any, Optional, Tuple
 from tools.gate_cc import compute_source_max_cc
 from tools.gate_git import get_changed_lines_by_file, get_changed_rel_paths, read_changed_prod_files
 from tools.gate_static import (
+    OBSERVABILITY_JS_SUFFIXES,
     PRODUCTION_CODE_SUFFIXES,
     GateResult,
     count_sql_leaks,
@@ -144,11 +145,12 @@ def check_mock_fallbacks(target_repo: Path, run_cmd: Any, base_ref: Optional[str
 
 
 def check_observability_hygiene(target_repo: Path, run_cmd: Any, base_ref: Optional[str] = "HEAD~1") -> GateResult:
-    """Detect empty TS/JS catch blocks and silent Python broad except handlers on changed lines."""
+    """Detect empty TS/JS catch blocks, silent Python broad except handlers, and legacy puppeteer imports on changed lines."""
     changed_map = get_changed_lines_by_file(target_repo, run_cmd, base_ref or "HEAD~1")
+    allowed_suffixes = (*OBSERVABILITY_JS_SUFFIXES, ".py")
     violations = []
     for rel_path, changed_lines in changed_map.items():
-        if is_excluded_non_prod_path(rel_path) or Path(rel_path).suffix.lower() not in PRODUCTION_CODE_SUFFIXES:
+        if is_excluded_non_prod_path(rel_path) or Path(rel_path).suffix.lower() not in allowed_suffixes:
             continue
         full_path = target_repo / rel_path
         if not full_path.is_file():
@@ -156,8 +158,8 @@ def check_observability_hygiene(target_repo: Path, run_cmd: Any, base_ref: Optio
         content = full_path.read_text(encoding="utf-8", errors="replace")
         violations.extend(find_observability_hygiene_violations(rel_path, content, changed_lines=changed_lines))
     if violations:
-        return GateResult(1, "Observability Hygiene Gate", False, f"Found {len(violations)} silent exception / empty catch violation(s).", violations[:10])
-    return GateResult(1, "Observability Hygiene Gate", True, "Zero silent exception or empty catch violations on changed lines.")
+        return GateResult(1, "Observability Hygiene Gate", False, f"Found {len(violations)} silent exception / empty catch / legacy puppeteer violation(s).", violations[:10])
+    return GateResult(1, "Observability Hygiene Gate", True, "Zero silent exception, empty catch, or legacy puppeteer violations on changed lines.")
 
 
 def check_python_type_annotations(target_repo: Path, run_cmd: Any, base_ref: Optional[str] = "HEAD~1") -> GateResult:

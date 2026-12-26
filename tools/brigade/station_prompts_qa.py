@@ -37,6 +37,18 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
    - If critical bugs exist, record a CRITICAL review finding (`--axis qa`), run `brigade advance <repo>{slice_flag}`, and execute the printed `SWARM_RELAY` `post_message` directive to route to `POLISH`."""
 
 
+def _build_e2e_trigger_section(ticket: Optional[Ticket]) -> str:
+    if not ticket or not getattr(ticket, "e2e_required", False):
+        return ""
+    triggers = ", ".join(getattr(ticket, "e2e_triggers", None) or []) or "none"
+    e2e_tier = getattr(ticket, "e2e_tier", "PLAYWRIGHT_E2E")
+    return (
+        f"\nACTIVE E2E VERDICT ({e2e_tier}):\n"
+        f"- Matched triggers: {triggers}\n"
+        f"- Mandatory engine: `@playwright/test` with `CHROME_BIN` and `trace: 'retain-on-failure'` (rule: `append-to-existing-golden-journey`).\n"
+    )
+
+
 def build_qa_prompt(
     user_scenario_en: str = "",
     target_route: str = "http://localhost:3000",
@@ -51,6 +63,7 @@ def build_qa_prompt(
     q3 = chr(34) * 3
     eff_scenario, eff_lavish, eff_slug = _resolve_qa_prompt_params(user_scenario_en, ticket, lavish_path, scenario_slug)
     lavish_section = _build_qa_lavish_section(eff_lavish)
+    e2e_section = _build_e2e_trigger_section(ticket)
     assertions_str = _build_qa_assertions(assertions, eff_lavish)
     slice_flag = f" --slice {derive_slice_id(ticket)}" if ticket else ""
     protocol_section = _qa_protocol_section(target_route, eff_slug, eff_lavish, slice_flag=slice_flag)
@@ -64,7 +77,7 @@ TARGET ROUTE:
 
 SCENARIO SLUG:
 {eff_slug}
-{lavish_section}
+{lavish_section}{e2e_section}
 TRANSLATED USER SCENARIO (UBIQUITOUS DOMAIN SPEC):
 {q3}
 {eff_scenario}

@@ -61,6 +61,11 @@ NEXT_SERVER_DB_IMPORT_PATTERN = re.compile(
     r"""(?:from\s+["'](?:@/db(?:/[^"']*)?|@/lib/[^"']+/repository(?:\.[a-z]+)?|drizzle-orm(?:/[^"']*)?)["']|\bdb\.(?:select|query|execute)\b)"""
 )
 
+# Legacy puppeteer / puppeteer-core imports (retired in favor of @playwright/test + CHROME_BIN)
+LEGACY_PUPPETEER_PATTERN = re.compile(
+    r"""(?:from\s+["']puppeteer(?:-core)?["']|require\s*\(\s*["']puppeteer(?:-core)?["']\s*\))"""
+)
+
 RULE_PACKS = {
     "core": (
         "MOCK_FALLBACK_PATTERN",
@@ -70,6 +75,7 @@ RULE_PACKS = {
         "TYPE_ESCAPE_PATTERN",
         "TS_EXPLICIT_ANY_PATTERN",
         "TS_CONSOLE_LOG_PATTERN",
+        "LEGACY_PUPPETEER_PATTERN",
     ),
     "nextjs-drizzle-tailwind": (
         "SQL_LEAK_PATTERN",

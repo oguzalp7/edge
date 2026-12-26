@@ -149,6 +149,9 @@ class Ticket:
     surgeon_cid: Optional[str] = None         # Station conversation_id of Surgeon who performed surgery
     pr_url: Optional[str] = None              # Opened PR URL (for AWAITING_MERGE confirmation)
     tier: str = "standard"                    # "trivial" | "standard" | "critical"
+    e2e_required: bool = False                # Auto-computed via evaluate_e2e_rubric during start-slice
+    e2e_triggers: List[str] = field(default_factory=list)  # Matched E2E trigger names
+    e2e_tier: str = "STATIC_VISUAL_ONLY"      # "PLAYWRIGHT_E2E" | "STATIC_VISUAL_ONLY" | "UNIT_ONLY"
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @staticmethod
@@ -163,6 +166,9 @@ class Ticket:
     def from_dict(cls, data: Dict[str, Any]) -> "Ticket":
         valid_fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
         valid_fields.setdefault("tier", "standard")
+        valid_fields.setdefault("e2e_required", False)
+        valid_fields.setdefault("e2e_triggers", [])
+        valid_fields.setdefault("e2e_tier", "STATIC_VISUAL_ONLY")
         return cls(**valid_fields)
 
 
