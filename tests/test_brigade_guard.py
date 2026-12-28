@@ -7,9 +7,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 import os
 import json
+import re
 import tempfile
 from pathlib import Path
 import sys
+from typing import Any, Dict, List
 
 # Add project root to sys.path
 root_dir = Path(__file__).resolve().parent.parent
@@ -2668,6 +2670,286 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
                 expected,
                 f"Expected {expected} for role={role} cmd={cmd!r}, got {res}",
             )
+
+
+class TestNoMistakesSelfPoisoningAndSsotContracts(unittest.TestCase):
+    """RED contracts for no-mistakes self-poisoning prevention, tasks-only SSOT preload, and rubric alignment."""
+
+    _ISOLATED_ENV_KEYS = (
+        "NO_MISTAKES",
+        "NO_MISTAKES_RUN",
+        "NO_MISTAKES_STEP",
+        "EDGE_AFK",
+        "EDGE_AFK_MODE",
+        "EDGE_TIER_STATE_PATH",
+    )
+
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_path = Path(self.temp_dir.name)
+        self.temp_stations_file = self.temp_path / "edge_active_stations.json"
+        self.orig_file = guard.ACTIVE_STATIONS_FILE
+        guard.ACTIVE_STATIONS_FILE = self.temp_stations_file
+        self.pro_tier_file = self.temp_path / "edge_tier_pro.json"
+        self.pro_tier_file.write_text(
+            json.dumps(
+                {
+                    "tier": "pro",
+                    "branch": "main",
+                    "overrides": {},
+                    "updated_at": "2026-12-01T00:00:00+00:00",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._saved_env: Dict[str, Any] = {k: os.environ.get(k) for k in self._ISOLATED_ENV_KEYS}
+        for key in self._ISOLATED_ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ["EDGE_TIER_STATE_PATH"] = str(self.pro_tier_file)
+
+    def tearDown(self) -> None:
+        guard.ACTIVE_STATIONS_FILE = self.orig_file
+        for key, prev in self._saved_env.items():
+            if prev is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prev
+        self.temp_dir.cleanup()
+
+    def _write_transcript(self, filename: str, steps: List[Dict[str, Any]]) -> Path:
+        tp = self.temp_path / filename
+        with open(tp, "w", encoding="utf-8") as fh:
+            for step in steps:
+                fh.write(json.dumps(step) + "\n")
+        return tp
+
+    def test_tool_call_args_markers_do_not_trigger_no_mistakes_exemption(self) -> None:
+        arg_payloads: List[Dict[str, Any]] = [
+            {
+                "conversationId": "orch-nm-arg-read",
+                "toolCall": {"name": "read_file", "args": {"Path": "skills/edge-no-mistakes/SKILL.md"}},
+            },
+            {
+                "conversationId": "orch-nm-arg-write",
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": "src/app.ts", "Content": "## What Changed\n- pipeline-attestation"},
+                },
+            },
+            {
+                "conversationId": "orch-nm-arg-swarm",
+                "toolCall": {
+                    "name": "swarm",
+                    "args": {
+                        "action": "add",
+                        "name": "coder",
+                        "brief": "Fix no-mistakes self-poisoning and edge-no-mistakes/SKILL.md markers",
+                    },
+                },
+            },
+            {
+                "conversationId": "orch-nm-arg-code-read",
+                "toolCall": {"name": "read_file", "args": {"Path": "src/pipeline-attestation.py"}},
+            },
+        ]
+        for payload in arg_payloads:
+            matched, reason = guard.is_no_mistakes_invocation(payload)
+            self.assertFalse(
+                matched,
+                f"toolCall.args must NOT trigger is_no_mistakes_invocation (got reason={reason!r} for {payload})",
+            )
+
+        with patch.object(guard, "detect_session_role", return_value=("ORCHESTRATOR", "test")):
+            res_write = guard.handle_pre_tool(arg_payloads[1])
+            self.assertEqual(res_write.get("decision"), "deny")
+            self.assertNotEqual(res_write.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+
+            res_read = guard.handle_pre_tool(arg_payloads[3])
+            self.assertEqual(res_read.get("decision"), "deny")
+            self.assertNotEqual(res_read.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+
+            res_swarm = guard.handle_pre_tool(arg_payloads[2])
+            self.assertEqual(res_swarm.get("decision"), "allow")
+            self.assertNotEqual(res_swarm.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+            self.assertEqual(res_swarm.get("overwrite", {}).get("model"), "gemini-helium-medium")
+
+    def test_transcript_generic_and_planner_steps_do_not_trigger_no_mistakes(self) -> None:
+        tp_orch_generic = self._write_transcript(
+            "orch_generic_read_skill.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "/edge-orchestrator fix hook self-poisoning",
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Inspecting no-mistakes markers, pipeline-attestation, and ## What Changed.",
+                },
+                {
+                    "step_index": 7,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "content": (
+                        "Read skills/edge-brigade/SKILL.md:239: run brigade prepare-ship before "
+                        "no-mistakes and edge-no-mistakes/SKILL.md"
+                    ),
+                },
+            ],
+        )
+        tp_non_prompt_only = self._write_transcript(
+            "non_prompt_only.jsonl",
+            [
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Reviewing scenarioContract and return json only requirements.",
+                },
+                {
+                    "step_index": 7,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "content": "... edge-brigade/SKILL.md ... no-mistakes ...",
+                },
+            ],
+        )
+
+        for tp in (tp_orch_generic, tp_non_prompt_only):
+            matched, reason = guard.is_no_mistakes_invocation(
+                {"conversationId": f"cid-{tp.stem}", "transcriptPath": str(tp)}
+            )
+            self.assertFalse(
+                matched,
+                f"GENERIC / PLANNER_RESPONSE transcript lines must NOT trigger no-mistakes (reason={reason!r})",
+            )
+
+        res_swarm = guard.handle_pre_tool(
+            {
+                "conversationId": "orch-tp-generic-swarm",
+                "transcriptPath": str(tp_orch_generic),
+                "toolCall": {
+                    "name": "swarm",
+                    "args": {"action": "add", "name": "coder", "brief": "Implement fix"},
+                },
+            }
+        )
+        self.assertEqual(res_swarm.get("decision"), "allow")
+        self.assertNotEqual(res_swarm.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+        self.assertEqual(res_swarm.get("overwrite", {}).get("model"), "gemini-helium-medium")
+
+    def test_legitimate_headless_no_mistakes_invocations_remain_exempt(self) -> None:
+        # 1. Explicit NO_MISTAKES=1 env var
+        with patch.dict(os.environ, {"NO_MISTAKES": "1"}):
+            matched_env, _ = guard.is_no_mistakes_invocation({"conversationId": "nm-env-only"})
+            self.assertTrue(matched_env)
+            res_env = guard.handle_pre_tool(
+                {
+                    "conversationId": "nm-env-only",
+                    "toolCall": {"name": "write_file", "args": {"Path": "src/app.ts", "Content": "x"}},
+                }
+            )
+            self.assertEqual(res_env.get("decision"), "allow")
+            self.assertEqual(res_env.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+
+        # 2-4. Legitimate prompt transcript entries (USER_EXPLICIT without type, USER_INPUT, SYSTEM_MESSAGE)
+        valid_steps: List[Dict[str, Any]] = [
+            {
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "content": "Run no-mistakes review and emit pipeline-attestation.",
+            },
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "content": "Execute no-mistakes pipeline-attestation audit.",
+            },
+            {
+                "step_index": 0,
+                "type": "SYSTEM_MESSAGE",
+                "source": "SYSTEM",
+                "content": "Headless no-mistakes worker: produce pipeline-attestation JSON.",
+            },
+        ]
+        for idx, step in enumerate(valid_steps):
+            tp = self._write_transcript(f"valid_nm_prompt_{idx}.jsonl", [step])
+            payload: Dict[str, Any] = {
+                "conversationId": f"nm-valid-{idx}",
+                "transcriptPath": str(tp),
+                "toolCall": {"name": "write_file", "args": {"Path": "src/app.ts", "Content": "x"}},
+            }
+            matched, reason = guard.is_no_mistakes_invocation(payload)
+            self.assertTrue(matched, f"Expected legitimate no-mistakes step {step} to remain exempt")
+            self.assertTrue(bool(reason))
+            res = guard.handle_pre_tool(payload)
+            self.assertEqual(res.get("decision"), "allow")
+            self.assertEqual(res.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+
+    def test_swarm_add_tasks_without_brief_preloads_active_tier_ssot_model(self) -> None:
+        task_args: Dict[str, Any] = {
+            "action": "add",
+            "name": "coder",
+            "tasks": ["slice-1", "slice-2"],
+        }
+        overwritten = guard._resolve_swarm_ssot_preload("coder", task_args)
+        self.assertIsNotNone(
+            overwritten,
+            "swarm(action='add', tasks=[...]) without brief must still preload active-tier SSOT model",
+        )
+        self.assertEqual((overwritten or {}).get("model"), "gemini-helium-medium")
+
+        res = guard.handle_pre_tool(
+            {
+                "conversationId": "orch-tasks-no-brief",
+                "toolCall": {"name": "swarm", "args": task_args},
+            }
+        )
+        self.assertEqual(res.get("decision"), "allow")
+        self.assertIn("overwrite", res)
+        self.assertEqual(res["overwrite"].get("model"), "gemini-helium-medium")
+
+    def test_agent_rubrics_and_orchestrator_skill_ssot_alignment(self) -> None:
+        stale_flash_re = re.compile(r"""(?i)\bmodel\s*[:=]\s*["']?flash["']?""")
+
+        for rel in ("agents/examiner.md", "agents/researcher.md"):
+            path = root_dir / rel
+            self.assertTrue(path.is_file(), f"Missing {rel}")
+            text = path.read_text(encoding="utf-8")
+            lines = text.splitlines()
+            self.assertLessEqual(len(lines), 60, f"{rel} must stay <= 60 lines (got {len(lines)})")
+            self.assertIsNone(
+                stale_flash_re.search(text),
+                f"{rel} must NOT declare stale model: 'flash' default",
+            )
+
+        spec_critic_path = root_dir / "agents" / "spec-critic.md"
+        self.assertTrue(spec_critic_path.is_file(), "Missing agents/spec-critic.md")
+        sc_text = spec_critic_path.read_text(encoding="utf-8")
+        self.assertLessEqual(len(sc_text.splitlines()), 60, "agents/spec-critic.md must stay <= 60 lines")
+        self.assertIn(
+            "claude-opus-5-5-high",
+            sc_text,
+            "agents/spec-critic.md must reflect Ultra SSOT default 'claude-opus-5-5-high'",
+        )
+        self.assertIn(
+            "gemini-4-neon-high",
+            sc_text,
+            "agents/spec-critic.md must reflect Pro SSOT default 'gemini-4-neon-high'",
+        )
+
+        orch_skill_path = root_dir / "skills" / "edge-orchestrator" / "SKILL.md"
+        self.assertTrue(orch_skill_path.is_file(), "Missing skills/edge-orchestrator/SKILL.md")
+        skill_text = orch_skill_path.read_text(encoding="utf-8")
+        self.assertIsNotNone(
+            re.search(r"""swarm\([^)]*action\s*=\s*["']add["'][^)]*\bmodel\s*=""", skill_text),
+            "skills/edge-orchestrator/SKILL.md must instruct passing model= explicitly on swarm(action='add')",
+        )
+        self.assertIn("hook", skill_text.lower())
+        self.assertIn("station_models.json", skill_text)
 
 
 if __name__ == "__main__":
