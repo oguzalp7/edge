@@ -1,5 +1,6 @@
 """Headless no-mistakes worker exemption detector (stdlib-only)."""
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -24,13 +25,44 @@ def _check_no_mistakes_env() -> Optional[str]:
 
 def _check_no_mistakes_payload_text(payload: Dict[str, Any]) -> Optional[str]:
     parts: List[str] = [str(payload[k]) for k in ("prompt", "userMessage", "message") if payload.get(k)]
-    tc = payload.get("toolCall")
-    if isinstance(tc, dict) and tc.get("args"):
-        parts.append(str(tc["args"]))
     if not parts:
         return None
     marker = _find_marker_in_text("\n".join(parts))
     return f"payload:{marker}" if marker else None
+
+
+def _is_prompt_transcript_step(obj: Dict[str, Any]) -> bool:
+    return obj.get("source") in ("USER_EXPLICIT", "SYSTEM") or obj.get("type") in (
+        "USER_INPUT",
+        "SYSTEM_MESSAGE",
+    )
+
+
+def _extract_prompt_step_content(line: str) -> Optional[str]:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    try:
+        obj = json.loads(stripped)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(obj, dict) or not _is_prompt_transcript_step(obj):
+        return None
+    return str(obj.get("content") or "")
+
+
+def _scan_transcript_head_for_marker(t_path: Path) -> Optional[str]:
+    with open(t_path, "r", encoding="utf-8-sig", errors="ignore") as f:
+        for idx, line in enumerate(f):
+            if idx >= 25:
+                break
+            content = _extract_prompt_step_content(line)
+            if not content:
+                continue
+            marker = _find_marker_in_text(content)
+            if marker:
+                return f"transcript:{marker}"
+    return None
 
 
 def _check_no_mistakes_transcript(payload: Dict[str, Any]) -> Optional[str]:
@@ -45,11 +77,8 @@ def _check_no_mistakes_transcript(payload: Dict[str, Any]) -> Optional[str]:
     if not t_path or not t_path.is_file():
         return None
     try:
-        with open(t_path, "r", encoding="utf-8-sig", errors="ignore") as f:
-            head = "".join(line for idx, line in enumerate(f) if idx < 25)
-        marker = _find_marker_in_text(head)
-        return f"transcript:{marker}" if marker else None
-    except Exception:
+        return _scan_transcript_head_for_marker(t_path)
+    except (OSError, UnicodeError):
         return None
 
 

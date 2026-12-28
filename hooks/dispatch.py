@@ -126,22 +126,45 @@ def _text_has_no_mistakes_marker(text: str) -> bool:
 
 
 def _collect_payload_text(payload: Dict[str, Any]) -> str:
-    parts = [str(payload[k]) for k in ("prompt", "userMessage", "message", "lastUserInput") if payload.get(k)]
-    tool_call = payload.get("toolCall")
-    if isinstance(tool_call, dict) and tool_call.get("args"):
-        parts.append(str(tool_call.get("args")))
-    return "\n".join(parts)
+    return "\n".join(str(payload[k]) for k in ("prompt", "userMessage", "message", "lastUserInput") if payload.get(k))
 
 
-def _is_no_mistakes_exempt(payload: Dict[str, Any], head_lines: List[str]) -> bool:
+def _is_no_mistakes_env_set() -> bool:
     for key in _NO_MISTAKES_ENV_VARS:
         val = str(os.environ.get(key, "")).strip().lower()
         if val and val not in ("0", "false", "no"):
             return True
+    return False
+
+
+def _is_prompt_transcript_step(obj: Dict[str, Any]) -> bool:
+    return obj.get("source") in ("USER_EXPLICIT", "SYSTEM") or obj.get("type") in (
+        "USER_INPUT",
+        "SYSTEM_MESSAGE",
+    )
+
+
+def _head_lines_have_no_mistakes_marker(head_lines: List[str]) -> bool:
+    for line in head_lines[:_MAX_HEAD_LINES]:
+        obj = _parse_jsonl_dict(line)
+        if obj is None or not _is_prompt_transcript_step(obj):
+            continue
+        if _text_has_no_mistakes_marker(str(obj.get("content") or "")):
+            return True
+    return False
+
+
+def _is_no_mistakes_exempt(
+    payload: Dict[str, Any], head_lines: List[str], *, session_armed: bool = False
+) -> bool:
+    if _is_no_mistakes_env_set():
+        return True
+    if session_armed:
+        return False
     payload_text = _collect_payload_text(payload)
     if payload_text and _text_has_no_mistakes_marker(payload_text):
         return True
-    return bool(head_lines and _text_has_no_mistakes_marker("\n".join(head_lines)))
+    return _head_lines_have_no_mistakes_marker(head_lines)
 
 
 def _is_afk_active(head_lines: List[str]) -> bool:
@@ -245,7 +268,9 @@ def should_enforce_hooks(payload: Dict[str, Any]) -> Tuple[bool, str]:
         return False, "hooks_off"
 
     head_lines, scan_lines = _read_bounded_transcript(env_mod, payload)
-    if _is_no_mistakes_exempt(payload, head_lines):
+    cid = str(payload.get("conversationId") or "").strip()
+    session_armed = _has_session_marker(env_mod, cid) or _is_registered_station(env_mod, cid)
+    if _is_no_mistakes_exempt(payload, head_lines, session_armed=session_armed):
         return False, "no_mistakes_exempt"
     if str(cfg.hooks_mode).strip().lower() == "strict":
         return True, "machine_config_strict"

@@ -21,4 +21,4 @@ The Researcher investigates technical ambiguity, maps execution call trees, and 
    - Include a mandatory 4-item Omission Inventory: (1) **Pagination** coverage (bounded page envelope & URL query parameters), (2) **ABAC** & AuthZ resource ownership scope (e.g., tenant/org/owner boundaries), (3) **Idempotency** seam (controller guards, DB uniqueness/upsert constraints, retry guards), (4) Superseded `DEFAULT_*`/`MOCK_*` fallbacks, dead helpers, and orphan components with `file:line` references.
 6. **Domain Context Anchor & Strategic Forking Root:**
    - Serve as authoritative analytical context root for downstream `fork` cherry-picking by `examiner` (`fork: "researcher"`) or multi-hypothesis investigative forks.
-   - Operates with default `model: "flash"` for quota conservation.
+   - Uses active-tier SSOT (`tools/brigade/station_models.json`: `ultra`=`gemini-helium-high`, `pro`=`gemini-helium-medium`).

@@ -21,7 +21,7 @@ Review git diffs and physical execution evidence across three orthogonal axes: C
    - If clean, state `EXAMINER REVIEW: PASS` and seal `--verdict PASS`.
 5. **Strategic Domain Forking & Bias Neutrality:**
    - Fork from `spec_writer` or `researcher` to inherit domain vocabulary; NEVER fork from `coder` or `surgeon`.
-   - Operates with default `model: "flash"`.
+   - Uses active-tier SSOT (`tools/brigade/station_models.json`: `ultra`=`gemini-4-neon-high`, `pro`=`gemini-4-neon-medium`, `fork: "spec_writer"`).
 6. **Autonomous Kitchen Relay:**
    - After `brigade seal-review` and `brigade advance <repo>`, read the `🤝 NEXT STATION HANDOFF` banner:
    - If `FAIL` or `CRITICAL` -> FSM routes to `POLISH`: `send_message` directly to `CODER`/`SURGEON`.
