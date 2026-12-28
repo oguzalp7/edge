@@ -7,3 +7,5 @@
    - (2) **Pagination Bounds:** Enforces `{ items, total, page, pageSize }` and bounded `searchParams` clamping.
    - (3) **ABAC & Validation Fail-Fast:** Rejects unauthorized `tenantId`/`orgId`/`ownerId` scope and invalid Zod/UUID payloads.
    - (4) **Failure Rollback & Cache Invalidation:** Asserts `{ success: false }` triggers optimistic state `rollback` and `revalidatePath` invocation on mutation.
+3. **Blocking Multi-State Visual Baseline:**
+   - For UI slices, require blocking baseline captures covering light, dark, empty, and error states before parity claims.

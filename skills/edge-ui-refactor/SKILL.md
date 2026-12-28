@@ -48,16 +48,17 @@ Create and switch to an isolated feature branch:
 git checkout -b refactor/ui-<slice-name>
 ```
 
-### Step 2: Baseline Visual Capture
-If the dev server is active (default: `http://localhost:3000`), capture a baseline screenshot of the target screen using `chrome-devtools-axi`:
+### Step 2: Blocking Multi-State Baseline Visual Capture
+Before modifying call sites, capture a **blocking** multi-state baseline of the target screen (light, dark, empty, and error states) using `chrome-devtools-axi`:
 ```bash
 chrome-devtools-axi open http://localhost:3000/<route>
 chrome-devtools-axi screenshot <slice>-baseline.png
 ```
-*(If `chrome-devtools-axi` is unavailable, fallback to `chrome-devtools-mcp` (`take_screenshot`) or the built-in `browser` subagent, or proceed to compiler checks).*
+- **Blocking Prerequisite for Parity Claims:** If `chrome-devtools-axi` is unavailable, fallback to `chrome-devtools-mcp` (`take_screenshot`) or the built-in `browser` subagent. If no browser tool can capture the baseline, STOP — you **must not claim** visual parity without a captured baseline.
+- **Anti-Shortcut Rules:** Never tamper with baseline screenshots or diff harnesses, never skip empty/error/theme states, and never restructure markup solely to game pixel diffs.
 
-### Step 3: Centralize Primitive
-Create or update the shared primitive in `src/components/ui/<Primitive>.tsx`:
+### Step 3: Primitive-First Blocking Phase
+Create or update the shared primitive in `src/components/ui/<Primitive>.tsx` **first** (primitive-first blocking phase) before migrating any feature call site or deleting legacy wrappers:
 - Export a clean TypeScript interface with `variant`, `size`, and slot props.
 - Ensure keyboard accessibility (e.g. `Escape` key for modals/drawers) and backdrop dismissal.
 
