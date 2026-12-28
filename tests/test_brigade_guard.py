@@ -2682,12 +2682,15 @@ class TestNoMistakesSelfPoisoningAndSsotContracts(unittest.TestCase):
         "EDGE_AFK",
         "EDGE_AFK_MODE",
         "EDGE_TIER_STATE_PATH",
+        "EDGE_ACTIVE_SESSIONS_DIR",
     )
 
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.temp_path = Path(self.temp_dir.name)
         self.temp_stations_file = self.temp_path / "edge_active_stations.json"
+        self.temp_sessions_dir = self.temp_path / "edge_active_sessions"
+        self.temp_sessions_dir.mkdir(parents=True, exist_ok=True)
         self.orig_file = guard.ACTIVE_STATIONS_FILE
         guard.ACTIVE_STATIONS_FILE = self.temp_stations_file
         self.pro_tier_file = self.temp_path / "edge_tier_pro.json"
@@ -2706,6 +2709,7 @@ class TestNoMistakesSelfPoisoningAndSsotContracts(unittest.TestCase):
         for key in self._ISOLATED_ENV_KEYS:
             os.environ.pop(key, None)
         os.environ["EDGE_TIER_STATE_PATH"] = str(self.pro_tier_file)
+        os.environ["EDGE_ACTIVE_SESSIONS_DIR"] = str(self.temp_sessions_dir)
 
     def tearDown(self) -> None:
         guard.ACTIVE_STATIONS_FILE = self.orig_file
@@ -2950,6 +2954,85 @@ class TestNoMistakesSelfPoisoningAndSsotContracts(unittest.TestCase):
         )
         self.assertIn("hook", skill_text.lower())
         self.assertIn("station_models.json", skill_text)
+
+    def test_armed_session_casual_no_mistakes_user_input_stays_enforced_unless_env_set(self) -> None:
+        tp_casual = self._write_transcript(
+            "armed_casual_no_mistakes_step1.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "/edge-orchestrator investigate hooks",
+                },
+                {
+                    "step_index": 1,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "Please fix the no-mistakes hook bug and pipeline-attestation guard.",
+                },
+            ],
+        )
+
+        # 1a. Armed via edge_active_sessions/<cid>.json marker
+        marked_cid = "orch-armed-marker-1"
+        (self.temp_sessions_dir / f"{marked_cid}.json").write_text(
+            json.dumps({"conversationId": marked_cid, "reason": "explicit_trigger"}),
+            encoding="utf-8",
+        )
+        marked_payload: Dict[str, Any] = {
+            "conversationId": marked_cid,
+            "transcriptPath": str(tp_casual),
+            "toolCall": {
+                "name": "swarm",
+                "args": {"action": "add", "name": "coder", "brief": "Implement fix"},
+            },
+        }
+        self.assertEqual(guard.is_no_mistakes_invocation(marked_payload), (False, ""))
+        res_marked = guard.handle_pre_tool(marked_payload)
+        self.assertEqual(res_marked.get("decision"), "allow")
+        self.assertNotEqual(res_marked.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+        self.assertEqual(res_marked.get("overwrite", {}).get("model"), "gemini-helium-medium")
+
+        # 1b. Armed via registered station in edge_active_stations.json
+        station_cid = "station-armed-reg-1"
+        self.temp_stations_file.write_text(
+            json.dumps(
+                {
+                    "version": "1.0",
+                    "sessions": {},
+                    "stations": {
+                        station_cid: {
+                            "conversationId": station_cid,
+                            "role": "ORCHESTRATOR",
+                            "canonicalRole": "ORCHESTRATOR",
+                            "status": "IDLE",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        station_payload: Dict[str, Any] = {
+            "conversationId": station_cid,
+            "transcriptPath": str(tp_casual),
+            "toolCall": {
+                "name": "swarm",
+                "args": {"action": "add", "name": "coder", "brief": "Implement fix"},
+            },
+        }
+        self.assertEqual(guard.is_no_mistakes_invocation(station_payload), (False, ""))
+        res_station = guard.handle_pre_tool(station_payload)
+        self.assertEqual(res_station.get("decision"), "allow")
+        self.assertNotEqual(res_station.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
+        self.assertEqual(res_station.get("overwrite", {}).get("model"), "gemini-helium-medium")
+
+        # 2. NO_MISTAKES=1 env var STILL overrides even when session marker exists
+        with patch.dict(os.environ, {"NO_MISTAKES": "1"}):
+            self.assertEqual(guard.is_no_mistakes_invocation(marked_payload), (True, "env:NO_MISTAKES"))
+            res_env = guard.handle_pre_tool(marked_payload)
+            self.assertEqual(res_env.get("decision"), "allow")
+            self.assertEqual(res_env.get("reason"), "NO_MISTAKES_HEADLESS_EXEMPTION")
 
 
 if __name__ == "__main__":
