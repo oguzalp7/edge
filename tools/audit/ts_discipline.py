@@ -44,6 +44,24 @@ def _get_parser_for_ext(ext: str) -> Optional[Any]:
     return tslp.get_parser("tsx") if norm == ".tsx" else None
 
 
+_PROJECT_ROOT_MARKERS = (".git", "package.json", "tsconfig.json", "pyproject.toml")
+
+
+def _resolve_project_root(target_dir: Path) -> Path:
+    """Anchor relative paths at enclosing repo root or parent of bare src/lib."""
+    resolved = Path(target_dir).resolve()
+    if any((resolved / marker).exists() for marker in _PROJECT_ROOT_MARKERS):
+        return resolved
+    for parent in list(resolved.parents)[:6]:
+        if parent == parent.parent:
+            break
+        if any((parent / marker).exists() for marker in _PROJECT_ROOT_MARKERS):
+            return parent
+    if resolved.name in ("src", "lib"):
+        return resolved.parent
+    return resolved
+
+
 def _safe_rel(root_dir: Path, path: Path) -> str:
     try:
         return path.relative_to(root_dir).as_posix()
@@ -55,7 +73,7 @@ class TsDisciplineAuditor:
     """Deterministic TypeScript/TSX Type-System Discipline Auditor."""
 
     def __init__(self, root_dir: Path, exclude_dirs: Optional[Set[str]] = None, include_tests: bool = False):
-        self.root_dir = Path(root_dir).resolve()
+        self.root_dir = _resolve_project_root(root_dir)
         self.exclude_dirs = set(exclude_dirs) if exclude_dirs is not None else set(DEFAULT_EXCLUDE_DIRS)
         self.include_tests = include_tests
 
