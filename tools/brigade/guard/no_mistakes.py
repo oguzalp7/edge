@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -82,12 +83,59 @@ def _check_no_mistakes_transcript(payload: Dict[str, Any]) -> Optional[str]:
         return None
 
 
+def _safe_cid_filename(cid: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", cid).strip("_")
+
+
+def _has_session_marker(cid: str) -> bool:
+    safe_cid = _safe_cid_filename(cid)
+    if not safe_cid:
+        return False
+    from tools.common.env import get_active_sessions_dir
+
+    return (get_active_sessions_dir() / f"{safe_cid}.json").is_file()
+
+
+def _get_active_stations_path() -> Path:
+    facade = sys.modules.get("tools.brigade.orchestrator_guard")
+    if facade is not None and "ACTIVE_STATIONS_FILE" in facade.__dict__:
+        return Path(facade.__dict__["ACTIVE_STATIONS_FILE"])
+    from tools.common.env import get_active_stations_path
+
+    return get_active_stations_path()
+
+
+def _is_registered_station(cid: str) -> bool:
+    stations_path = _get_active_stations_path()
+    if not stations_path.is_file():
+        return False
+    try:
+        data = json.loads(stations_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    stations = data.get("stations")
+    if isinstance(stations, dict):
+        return cid in stations
+    return cid in data and cid not in ("version", "initializedAt", "sessions", "stations")
+
+
+def _is_armed_session(payload: Dict[str, Any]) -> bool:
+    cid = str(payload.get("conversationId") or "").strip()
+    if not cid:
+        return False
+    return _has_session_marker(cid) or _is_registered_station(cid)
+
+
 def is_no_mistakes_invocation(payload: Dict[str, Any]) -> Tuple[bool, str]:
     """Detect headless no-mistakes worker invocations via env, payload, or transcript."""
     env_hit = _check_no_mistakes_env()
     if env_hit:
         return True, env_hit
     if not isinstance(payload, dict):
+        return False, ""
+    if _is_armed_session(payload):
         return False, ""
     hit = _check_no_mistakes_payload_text(payload) or _check_no_mistakes_transcript(payload)
     return (True, hit) if hit else (False, "")
