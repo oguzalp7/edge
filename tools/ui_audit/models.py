@@ -19,6 +19,13 @@ class ComponentImport:
 
 
 @dataclass
+class ComponentReexport:
+    source_str: str
+    exported_symbols: List[str] = field(default_factory=list)
+    is_wildcard: bool = False
+
+
+@dataclass
 class ComponentNode:
     file_path: Path
     rel_path: str
