@@ -5,6 +5,7 @@ orphan component detection, dead imports, and structural Tailwind JSX clustering
 """
 
 import argparse
+import math
 import os
 import sys
 from pathlib import Path
@@ -39,23 +40,23 @@ def calculate_ui_health(
     duplicate_instances: int
 ) -> float:
     """
-    Calculate an objective UI health score between 0 and 100.
-    Penalties:
-      - 1.5 per orphan component (dead weight in codebase)
-      - 0.5 per dead symbol import (litter/unused dependency)
-      - 2.0 per duplicate structural cluster
-      - 0.1 per duplicate instance
+    Calculate a smooth, repo-size-normalized UI health score between 0 and 100.
+    Uses exponential decay so polluted small repos drop below 15 and large repos
+    retain monotonic sensitivity to single-cluster, orphan, and dead-import fixes.
     """
     if total_files == 0:
         return 100.0
 
-    score = 100.0
-    score -= orphan_count * 1.5
-    score -= dead_import_count * 0.5
-    score -= cluster_count * 2.0
-    score -= duplicate_instances * 0.1
-
-    return max(15.0, min(100.0, score))
+    penalty = (
+        orphan_count * 1.5
+        + dead_import_count * 0.5
+        + cluster_count * 2.0
+        + duplicate_instances * 0.1
+    )
+    if penalty <= 0.0:
+        return 100.0
+    scale = max(25.0, total_files * 1.2)
+    return round(max(0.0, min(100.0, 100.0 * math.exp(-penalty / scale))), 2)
 
 
 def run_ui_audit(target_path: Path, min_instances: int = 2) -> UIAuditSummary:

@@ -88,6 +88,9 @@ class HealthScorer:
     @staticmethod
     def calculate_summary(summary: AuditSummary) -> AuditSummary:
         if not summary.file_results:
+            summary.sloc_weighted_risk = 0.0
+            summary.critical_sloc = 0
+            summary.critical_sloc_ratio = 0.0
             summary.overall_health_score = 100.0
             return summary
 
@@ -96,14 +99,19 @@ class HealthScorer:
         summary.clean_files = sum(1 for f in summary.file_results if f.risk_category == RiskCategory.CLEAN)
 
         total_sloc = sum(f.sloc for f in summary.file_results)
+        critical_sloc = sum(f.sloc for f in summary.file_results if f.risk_category == RiskCategory.CRITICAL)
         if total_sloc > 0:
             sloc_weighted_risk = sum(f.risk_score * f.sloc for f in summary.file_results) / total_sloc
+            critical_sloc_ratio = critical_sloc / total_sloc
         else:
             sloc_weighted_risk = sum(f.risk_score for f in summary.file_results) / len(summary.file_results)
+            critical_sloc_ratio = 0.0
 
-        # Hotspot penalty: critical hotspots apply an additional drag so barrel files cannot hide God files
-        hotspot_penalty = summary.critical_hotspots * 3.0
-        combined_risk = sloc_weighted_risk + hotspot_penalty
+        summary.sloc_weighted_risk = round(sloc_weighted_risk, 2)
+        summary.critical_sloc = critical_sloc
+        summary.critical_sloc_ratio = round(critical_sloc_ratio, 4)
 
-        summary.overall_health_score = max(0.0, min(100.0, round(100.0 - combined_risk, 1)))
+        # Bounded SLOC-share drag prevents large-monorepo saturation while preserving God-file anti-dilution
+        combined_risk = 0.85 * sloc_weighted_risk + 15.0 * critical_sloc_ratio
+        summary.overall_health_score = round(max(0.0, min(100.0, 100.0 - combined_risk)), 1)
         return summary
