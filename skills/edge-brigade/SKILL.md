@@ -92,7 +92,7 @@ Instead of spawning disposable generalist agents that try to do everything and e
   Retain domain context and are reused via `post_message(text="@{handle} ...")` while in the **GREEN zone** (`< 45k` tokens, `GREEN_HEAT_THRESHOLD = 45,000`); `swarm_guard.py` recovers stale records after `SWARM_STALE_TTL_SECONDS = 3600` (`STALE`).
 * 🐟 **Ephemeral Goldfish Stations (`EPHEMERAL_GOLDFISH_ROLES`):**  
   `EXAMINER` and `SPEC_CRITIC`.  
-  Spawned fresh with zero conversational history (`swarm(action="add")`) on every review pass to eliminate confirmation bias; `orchestrator_guard.py` permits fresh spawns even in GREEN heat and marks prior instances `ROTATED`.
+  Spawned fresh with zero conversational history (`swarm(action="add")`) on every review pass to eliminate confirmation bias; `swarm_guard.py` marks prior active instances `ROTATED` (even for suffixed spawns) and rewrites colliding handles to monotonic suffixes (`examiner-2`, `spec_critic-2`, ...).
 * 🧬 **Strategic Domain Context Forking (`fork` Cherry-Picking):**
   - **`EXAMINER`:** Fork from `spec_writer` (`fork: "spec_writer"`) or `researcher` (`fork: "researcher"`) to inherit domain vocabulary and specification contracts while remaining 100% unbiased toward implementation diffs. NEVER fork from `coder` or `surgeon`.
   - **`SPEC_WRITER`:** N-Spec / variant cloning.
@@ -220,8 +220,9 @@ brigade worktree /path/to/repo --action prune              # Yetim worktree dizi
 # 5. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec --issue <parent_issue> /path/to/repo
 
-# 6. Dikey Dilim Başlat (Feature: Parent Issue cached to .edge/cache/issues/, Child Issue -> status:in-progress)
-brigade start-slice --issue <child_issue> --parent-issue <parent_issue> --name staff-allocation --track feature /path/to/repo
+# 6. Dikey Dilim Başlat (--tier {auto,trivial,standard,critical}; trivial -> doğrudan SURGERY, GATE -> STAGING fast-track)
+brigade start-slice --issue <child_issue> --parent-issue <parent_issue> --name staff-allocation --track feature --tier auto /path/to/repo
+brigade fast-close /path/to/repo --slice staff-allocation --reason "No code change needed after research" [--applied]
 brigade create-refactor-ticket /path/to/repo --slug bookings-leak --track core --rules RULE-ACTION-DB-LEAK --files <source_file> --targets db_leaks=0,max_cc=10 --parent-issue <parent_issue> --hold-captain
 
 # 7. Radar Bilet Triage (Refactor borç defterinden bilet alır ve worktree kiralar)

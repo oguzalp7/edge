@@ -10,7 +10,12 @@ import tempfile
 from typing import Any, Dict, List, Optional
 
 from tools.distill.bus_adapter import score_2d_signal_weight
-from tools.distill.lexical_gate import LexicalStackGate, append_rule_to_agent_rubric, clean_rule_from_all_projects
+from tools.distill.lexical_gate import (
+    LexicalStackGate,
+    append_rule_to_agent_rubric,
+    classify_determinizability,
+    clean_rule_from_all_projects,
+)
 from tools.distill.models import CandidateRule
 from tools.distill.state_io import _default_candidates_path, _resolve_agent_rubric_path
 
@@ -73,6 +78,10 @@ class CandidatePool:
         cand.priority = decision.priority
         cand.ready_for_promotion = decision.ready_for_promotion
         cand.status = "READY_FOR_PROMOTION" if decision.ready_for_promotion else "INCUBATING"
+        mode, channel, reason = classify_determinizability(cand.rule_text, cand.target_role)
+        cand.enforcement_mode = mode
+        cand.target_channel = channel
+        cand.determinize_reason = reason
         if evidence:
             cand.evidence.extend(evidence)
         return cand
@@ -101,6 +110,7 @@ class CandidatePool:
         initial_scope = scope_class or inferred_scope
         nodes = [node_id] if node_id else []
         decision = score_2d_signal_weight([project_path], nodes, scope_class=initial_scope)
+        mode, channel, reason = classify_determinizability(rule_clean, target_role)
         new_cand = CandidateRule(
             candidate_id=cid,
             fingerprint=fp,
@@ -117,6 +127,9 @@ class CandidatePool:
             affected_nodes=nodes,
             priority=decision.priority,
             ready_for_promotion=decision.ready_for_promotion,
+            enforcement_mode=mode,
+            target_channel=channel,
+            determinize_reason=reason,
         )
         candidates.append(new_cand)
         self.save_candidates(candidates)
@@ -137,6 +150,12 @@ class CandidatePool:
         self.save_candidates(candidates)
         return True
 
-    def list_candidates(self, status: Optional[str] = None) -> List[CandidateRule]:
+    def list_candidates(
+        self, status: Optional[str] = None, determinize_only: bool = False
+    ) -> List[CandidateRule]:
         candidates = self.load_candidates()
-        return [c for c in candidates if c.status.lower() == status.lower()] if status else candidates
+        if status:
+            candidates = [c for c in candidates if c.status.lower() == status.lower()]
+        if determinize_only:
+            candidates = [c for c in candidates if c.enforcement_mode == "DETERMINIZE_FIRST"]
+        return candidates

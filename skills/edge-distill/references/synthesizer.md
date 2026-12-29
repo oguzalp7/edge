@@ -22,7 +22,8 @@ Analyze the harvested telemetry digest across four holistic axes in a single eff
    - Convert `EXPLORATION_BURST`, `REDUNDANT_READ`, and `EMPTY_SEARCH_CHAIN` telemetry into front-loaded Context Pointers targeting `docs/<domain>/DOMAIN.md` or `.edge/stations/<role>.md`.
    - Do NOT cache 1-command lookups (`package.json`, `ls`, directory trees) as prose rules.
 
-4. **Structural Enforcement & Pruning Axis (`Rule Inventory`):**
+4. **Structural Enforcement & Pruning Axis (`Rule Inventory` & Prose Demotion):**
+   - Run a mandatory **Determinize-First / Prose Demotion** check inside the 4-Line Commander Decision Card: if a rule is `DETERMINIZE_FIRST`, propose the target executable channel (`gate_rule` in `tools/rules.py`, `linter`, `hook`, or Playwright/unit `test`) AND propose deleting any redundant prose line instead of appending to `.md`.
    - Identify zero-citation or over-budget rules in `Rule Inventory` and obsolete rules already enforced by tooling.
    - Ensure proposed rules adhere to physical line budget caps (60 lines for `agents/*.md`, 40 lines for `.edge/stations/*.md`).
 

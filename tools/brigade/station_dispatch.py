@@ -2,8 +2,10 @@
 
 import importlib
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, Optional, Tuple, Union
 
+from tools.brigade.guard.role_detection import EPHEMERAL_GOLDFISH_ROLES
+from tools.brigade.guard.swarm_guard import allocate_goldfish_handle
 from tools.brigade.models import StationRole, Ticket
 from tools.brigade.tier_ssot import resolve_subagent_model
 from tools.common.fs import atomic_write_text, resolve_target_repo_root
@@ -81,10 +83,11 @@ def build_swarm_dispatch_directive(
     fork: Optional[str] = None,
     model: Optional[str] = None,
     tier: Optional[str] = None,
+    existing_handles: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """
     Constructs a ready-to-call swarm tool directive dictionary for station addition,
-    attaching active-tier SSOT model and fork metadata (e.g. examiner -> spec_writer).
+    attaching active-tier SSOT model, collision-free Goldfish handle, and fork metadata.
     """
     role_slug = role.value if isinstance(role, StationRole) else str(role).strip().lower()
     eff_tier = _resolve_effective_tier(tier)
@@ -95,9 +98,13 @@ def build_swarm_dispatch_directive(
         ssot_fork = _lookup_ssot_entry(role_slug, eff_tier).get("fork")
         eff_fork = str(ssot_fork) if ssot_fork else None
 
+    eff_name = role_slug
+    if role_slug.upper() in EPHEMERAL_GOLDFISH_ROLES and existing_handles is not None:
+        eff_name = allocate_goldfish_handle(role_slug, existing_handles)
+
     directive: Dict[str, Any] = {
         "action": "add",
-        "name": role_slug,
+        "name": eff_name,
         "model": resolved_model,
         "brief": brief,
     }
@@ -130,6 +137,7 @@ def build_spec_critic_dispatch(
     prompt: str,
     tier: Optional[str] = None,
     issue_number: Optional[int] = None,
+    existing_handles: Optional[Iterable[str]] = None,
 ) -> Tuple[str, Dict[str, Any], Path]:
     """Persist critic prompt to gitignored cache and build unified native_swarm dispatch directive."""
     eff_tier = _resolve_effective_tier(tier)
@@ -151,4 +159,4 @@ def build_spec_critic_dispatch(
     atomic_write_text(prompt_file, prompt)
     cache_mod = importlib.import_module("tools.tracker.cache")
     cache_mod.ensure_cache_gitignored(cache_root)
-    return "native_swarm", build_swarm_dispatch_directive("spec_critic", brief, tier=eff_tier), prompt_file
+    return "native_swarm", build_swarm_dispatch_directive("spec_critic", brief, tier=eff_tier, existing_handles=existing_handles), prompt_file

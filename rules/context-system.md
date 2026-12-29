@@ -1,4 +1,4 @@
-# Edge Context System v1.0 — Reference Constitution
+# Edge Context System v1.2 — Reference Constitution
 
 Authoritative specification for the **Context System** pillar of Edge repositories.
 
@@ -31,7 +31,8 @@ Every document MUST belong to exactly one Diátaxis quadrant; never mix modes in
    - **`CODE_LEAK_IN_DOMAIN_DOC` (`ERROR`):** Deterministic ontology check forbids file paths, code extensions, `*Enforced by:*`, executable/bare/tilde/unclosed fences, function calls, and backticked code identifiers (`snake_case`, `camelCase`, `PascalCase`, dotted members) inside `DOMAIN.md`.
    - Legacy `docs/domains/<domain>.md` remains readable for backward compatibility.
 2. **`CONTEXT.md` (Single Code Bridge — Repo Root Reference):**
-   - `## Domain Map` is the canonical SSOT for `Domain -> Path Globs` (`DOMAIN.md` `Paths:` is used only as fallback if `CONTEXT.md` lacks an entry).
+   - `## Domain Map` is the canonical SSOT for `Domain -> Path Globs` (`DOMAIN.md` `Paths:` is used only as fallback if `CONTEXT.md` lacks an entry). In v1.2, it supports an optional 4th `Contracts` column (`| Domain | Paths | Owner | Contracts |`) holding comma-separated repository-relative contract/schema/OpenAPI/type paths or `-`.
+   - `## Observability Surface` (optional v1.2 pointer table: `| Surface | Location / Command | Notes |`, 5–8 rows) indexes runtime observability entry points (Logger, Error Tracker, Health/Metrics, Runtime Log Command, CLI diagnostics).
    - `## Closed Concept Glossary` is the sole bridge mapping kebab-case concept IDs to exact code symbols and files.
 3. **Code & Test Files (Bottom-Up Anchors via `invariant_index`):**
    - Directory globs in `CONTEXT.md` assign domain ownership automatically (files omit `@domain` unless overriding).

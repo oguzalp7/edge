@@ -28,8 +28,8 @@ Bu doküman, `edge` eklentisi bünyesinde **Yeni Davranış & Feature Ekleme** o
    * **Eksen 3 (`--axis evidence`):** `tools/gate.py` sonucu, UI `diff_image.py` farkları (`.edge/qa/visual/<slug>-diff.png`), `ProofVerifier` onaylı `.edge/qa/proofs/<slug>.json` makbuzları ve `db_crosscheck` kanıtlarının şartnameyle tutarlılığı.
    * Çıkışta `brigade seal-review <repo> --verdict PASS|FAIL --summary "..."` zorunludur.
 8. **QA_ENGINEER (E2E Browser & Visual QA Sommelier):**
-   * **Lavish-Gated QA:** `.lavish/` prototipi veya `--qa` varsa `GATE -> QA -> REVIEW`, saf backend işlerinde `GATE -> REVIEW` yürür (bkz. Bölüm 2.5).
-   * **Deterministik `ProofVerifier` Kapısı:** Canlı DOM reload + `db_crosscheck` doğrulanır; `.edge/qa/proofs/<slug>.json` makbuzunda diskte mevcut, sıfır bayt olmayan, benzersiz SHA-256 özetli ekran görüntüleri, auth-wall redirect içermeyen URL'ler ve `host_facts_verified: true` aranır.
+   * **Lavish-Gated QA & `@playwright/test`:** `.lavish/` prototipi, `--qa` veya `brigade triage-e2e` 6-tetikleyici sonucu varsa `GATE -> QA -> REVIEW` yürür; tek kanonik motor `@playwright/test` + System Chrome (`CHROME_BIN`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, `trace: 'retain-on-failure'`). Mevcut Golden Journey testine eklenir (yeni dosya çoğaltılmaz).
+   * **Deterministik `ProofVerifier` Kapısı:** Canlı DOM reload + `db_crosscheck` doğrulanır; `.edge/qa/proofs/<slug>.json` makbuzunda diskte mevcut, sıfır bayt olmayan, benzersiz SHA-256 özetli ekran görüntüleri, auth-wall redirect içermeyen URL'ler ve `host_facts_verified: true` aranır. `chrome-devtools-axi`/`mcp` isteğe bağlı görsel/Fiber/Lighthouse aracıdır.
 9. **Deterministik Teslimat (`brigade finish-slice`, `edge-drift` & `brigade prepare-ship`):**
    * Doğrulanan dalı FSM üzerinden ana depodaki entegrasyon dalına (Stack Profile `delivery.default_stage_branches.integration`, varsayılan `main`) fast-forward birleştirir, worktree'yi iade eder, çocuk alt-bileti `status:done` kapatır (Parent Issue açık kalır) ve `brigade prepare-ship --issue <C> --parent-issue <P>` ile `Closes #<C>` + `Parent Spec: #<P>` PR gövdesini üretir.
    * `.edge/cache/issues/` önbelleği asla arşivlenmez (`INV-CACHE-NO-ARCHIVE`); yalnızca legacy `.edge/specs/<slice>.md` dosyaları `.edge/archive/specs/` altına taşınır.
@@ -84,12 +84,13 @@ Bu doküman, `edge` eklentisi bünyesinde **Yeni Davranış & Feature Ekleme** o
 2. Sıfır bağlamlı `claude-opus-5-5-high` (kota aşımında `gemini-3.8-flash-high`) raporu `.edge/cache/issues/<P>-critique.md` dosyasına yazar ve `--no-post-comment` yoksa Issue yorumuna ekler.
 3. Danışman niteliklidir; Orkestratör eksik kararları ve yeniden kullanım fırsatlarını kaptana sunar.
 
-### 🛑 2.3 Deterministik Worktree & RED_TEST Kapısı (Zero-Touch Invariant)
-1. **Peşin Worktree Kiralama:** Test yazımından önce izole worktree kiralanır (`treehouse` birincil veya cross-OS native `git worktree` fallback):
+### 🛑 2.3 Deterministik Worktree, 3-Kademeli Etki Alanı & RED_TEST Kapısı
+1. **3-Kademeli Etki Alanı (`--tier {auto,trivial,standard,critical}`):** `trivial` (1–2 güvenli dosya, 0 auth/şema/E2E tetikleyicisi) doğrudan `SURGERY` durumuna girer ve `GATE` geçildiğinde gerçek diff sınırları korunuyorsa `STAGING` aşamasına hızlı geçer (sınır aşılırsa otomatik `standard`/`critical` yükseltmesi). `brigade fast-close` araştırma sonrası temiz çıkış rampasıdır.
+2. **Peşin Worktree Kiralama:** Test yazımından önce izole worktree kiralanır (`treehouse` birincil veya cross-OS native `git worktree` fallback):
    ```bash
-   brigade start-slice --issue <C> --parent-issue <P> --name <feature-name> --track feature <repo_path> [--expected-files ...]
+   brigade start-slice --issue <C> --parent-issue <P> --name <feature-name> --track feature --tier auto <repo_path> [--expected-files ...]
    ```
-2. **Kırmızı Test & İzole Kodlama:** `SEAM_ARCHITECT` testleri kiralık worktree'de yazar; `brigade advance` hakiki non-zero assertion hatasını doğrulayıp `SURGERY` durumuna geçirir. `CODER` ana repoda tek bir dosya dahi değiştiremez.
+3. **Kırmızı Test & İzole Kodlama:** `SEAM_ARCHITECT` testleri kiralık worktree'de yazar; `brigade advance` hakiki non-zero assertion hatasını doğrulayıp `SURGERY` durumuna geçirir. `CODER` ana repoda tek bir dosya dahi değiştiremez.
 
 ### 🛑 2.4 Şartname Arşivleme ve Yaşayan Alan Senetleri (`edge-drift`)
 1. `EXAMINER` onayı sonrası `brigade finish-slice <repo>` çalıştırıldığında, worktree dalı entegrasyon dalına (Stack Profile `integration` dalı, varsayılan `main`) fast-forward (`git merge --ff-only`) birleştirilir, worktree iade edilir ve `.edge/specs/<slice>.md` `.edge/archive/specs/` dizinine arşivlenir.

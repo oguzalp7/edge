@@ -10,10 +10,12 @@ from tools.drift.domain_doc import (
     LEGACY_FRONTMATTER_TAGS,
     LEGACY_WARNING_TAGS,
     CanonicalDomainDoc,
+    ContextV12Meta,
     OntologyIssue,
     OntologyReport,
     parse_canonical_domain_doc,
     parse_context_glossary,
+    parse_context_v1_2,
 )
 from tools.drift.path_matcher import (
     _glob_to_regex,
@@ -41,8 +43,10 @@ __all__ = [
     "LEGACY_FRONTMATTER_TAGS",
     "INV_PAT_DEF_RE",
     "CanonicalDomainDoc",
+    "ContextV12Meta",
     "OntologyIssue",
     "OntologyReport",
     "parse_canonical_domain_doc",
     "parse_context_glossary",
+    "parse_context_v1_2",
 ]

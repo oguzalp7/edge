@@ -16,6 +16,34 @@ def cmd_distill(args: argparse.Namespace) -> int:
     return distill_main(getattr(args, "distill_args", []))
 
 
+def cmd_triage_e2e(args: argparse.Namespace) -> int:
+    """Evaluate the deterministic 6-trigger E2E rubric for a slice or file set."""
+    from tools.brigade.e2e_rubric import evaluate_e2e_rubric
+
+    raw_files = getattr(args, "files", "") or ""
+    paths = [p.strip() for p in raw_files.split(",") if p.strip()]
+    raw_spec = getattr(args, "spec", "") or ""
+    spec_text = raw_spec
+    if raw_spec:
+        spec_path = Path(raw_spec)
+        if spec_path.is_file():
+            spec_text = spec_path.read_text(encoding="utf-8-sig", errors="replace")
+    verdict = evaluate_e2e_rubric(
+        paths=paths,
+        spec_text=spec_text,
+        is_live_rca=bool(getattr(args, "live_rca", False)),
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(verdict, indent=2))
+    else:
+        triggers = ", ".join(verdict["triggers"]) if verdict["triggers"] else "none"
+        print(
+            f"test_tier={verdict['test_tier']} e2e_required={verdict['e2e_required']} "
+            f"triggers=[{triggers}] rule={verdict['golden_journey_rule']}"
+        )
+    return 0
+
+
 def cmd_qa_inspect(args: argparse.Namespace) -> int:
     """Locate React Fiber component and optionally stage frontier finding."""
     from tools.brigade.qa_fiber import inspect_fiber

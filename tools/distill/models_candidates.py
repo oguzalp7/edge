@@ -1,7 +1,7 @@
 """Candidate rule and watermark state dataclasses for edge-distill."""
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -21,6 +21,9 @@ class CandidateRule:
     affected_nodes: List[str] = field(default_factory=list)
     priority: str = "normal"
     ready_for_promotion: bool = False
+    enforcement_mode: str = "PROSE_ONLY"
+    target_channel: Optional[str] = None
+    determinize_reason: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -31,12 +34,17 @@ class CandidateRule:
         raw.setdefault("affected_nodes", [])
         raw.setdefault("priority", "normal")
         raw.setdefault("ready_for_promotion", raw.get("status") == "READY_FOR_PROMOTION")
+        raw.setdefault("enforcement_mode", "PROSE_ONLY")
+        raw.setdefault("target_channel", None)
+        raw.setdefault("determinize_reason", "")
         return cls(**raw)
 
     def to_toon(self) -> str:
+        channel_tok = f" channel={self.target_channel}" if self.target_channel else ""
         return (
             f"- [CANDIDATE:{self.candidate_id}] role={self.target_role} "
             f"status={self.status} priority={self.priority} "
+            f"mode={self.enforcement_mode}{channel_tok} "
             f"projects={len(self.source_projects)} nodes={len(self.affected_nodes)}: {self.rule_text}"
         )
 

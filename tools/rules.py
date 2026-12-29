@@ -23,6 +23,11 @@ SHALLOW_WRAPPER_PATTERN = re.compile(
 # Synthetic mock/default fallback constants in production code
 MOCK_FALLBACK_PATTERN = re.compile(r"\b(?:DEFAULT|MOCK)_[A-Z0-9_]+\b")
 
+# Empty or comment-only TS/JS catch block without logging/telemetry/rethrow or ignore marker
+EMPTY_CATCH_PATTERN = re.compile(
+    r"\bcatch\s*(?:\([^)]*\))?\s*\{(?P<body>(?:\s|//[^\n]*|/\*[\s\S]*?\*/)*)\}"
+)
+
 # TypeScript type-safety escapes (`as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`)
 TYPE_ESCAPE_PATTERN = re.compile(r"\bas\s+(?:any|unknown\s+as)\b|@ts-(?:ignore|expect-error|nocheck)\b")
 
@@ -56,14 +61,21 @@ NEXT_SERVER_DB_IMPORT_PATTERN = re.compile(
     r"""(?:from\s+["'](?:@/db(?:/[^"']*)?|@/lib/[^"']+/repository(?:\.[a-z]+)?|drizzle-orm(?:/[^"']*)?)["']|\bdb\.(?:select|query|execute)\b)"""
 )
 
+# Legacy puppeteer / puppeteer-core imports (retired in favor of @playwright/test + CHROME_BIN)
+LEGACY_PUPPETEER_PATTERN = re.compile(
+    r"""(?:from\s+["']puppeteer(?:-core)?["']|require\s*\(\s*["']puppeteer(?:-core)?["']\s*\))"""
+)
+
 RULE_PACKS = {
     "core": (
         "MOCK_FALLBACK_PATTERN",
+        "EMPTY_CATCH_PATTERN",
     ),
     "typescript": (
         "TYPE_ESCAPE_PATTERN",
         "TS_EXPLICIT_ANY_PATTERN",
         "TS_CONSOLE_LOG_PATTERN",
+        "LEGACY_PUPPETEER_PATTERN",
     ),
     "nextjs-drizzle-tailwind": (
         "SQL_LEAK_PATTERN",

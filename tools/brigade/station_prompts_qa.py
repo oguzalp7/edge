@@ -17,15 +17,14 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
    - When referencing active Lavish prototype sessions, surface both `local_url` and any `[PUBLIC PREVIEW]` `public_url`.
    - If scenario mutates data, query baseline database/API state via shell (`run_command`).
 
-2. Step 2: Browser Subagent Delegation:
-   - Delegate physical browser interactions to the built-in browser subagent:
-     `invoke_subagent(TypeName="browser", Model="flash", Role="Browser Automation Subagent", Prompt="...")`
-   - Instruct it to navigate to {target_route}, read the staged Lavish reference, execute actions, and capture screenshots.
+2. Step 2: Playwright E2E & Smoke Execution (System Chrome):
+   - Primary engine: `@playwright/test` (`npx playwright test` with `CHROME_BIN` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, watchable `--headed`/`--ui`, `trace: 'retain-on-failure'`) plus `tools/brigade/smoke_routes.py`.
+   - In Swarm QA, do NOT mandate unavailable `TypeName="browser"` / `Model="flash"` subagents; execute Playwright directly via `run_command` against {target_route}, read the staged Lavish reference, and capture screenshots.
+   - Optional ad-hoc inspection: `chrome-devtools-axi` / `chrome-devtools-mcp` (only when available for visual/Fiber/Lighthouse inspection), never a hard blocker.
    - On completion, cross-verify visited URLs and screenshot paths against host-injected `BROWSER_HOST_FACTS`.
 
 3. Step 3: State Persistence & Reload Verification:
-   - Message the browser subagent (`send_message`) to perform a physical page reload (`page.reload`).
-   - Confirm that user state persists in the DOM post-reload.
+   - Perform a physical page reload (`page.reload`) in Playwright and confirm user state persists in the DOM post-reload.
    - Run shell command (`run_command`) to verify persistent database records (DB Cross-Check).
    - Both DOM reload and DB check MUST pass for `persistence_verified: true`.
 
@@ -36,6 +35,18 @@ def _qa_protocol_section(target_route: str, eff_slug: str, eff_lavish: Optional[
      `visited_urls`, `user_actions_executed`, `persistence_verified: true`, `console_clean: true`, `screenshot_paths`, `host_facts_verified: true`, `db_crosscheck: {{...}}`.
    - Run `brigade advance .{slice_flag}` (or `brigade advance <repo>{slice_flag}`) to transition to `REVIEW`, then execute the printed `SWARM_RELAY` `post_message(text="@coordinator ...")` directive so Coordinator spawns a fresh Goldfish `EXAMINER`.
    - If critical bugs exist, record a CRITICAL review finding (`--axis qa`), run `brigade advance <repo>{slice_flag}`, and execute the printed `SWARM_RELAY` `post_message` directive to route to `POLISH`."""
+
+
+def _build_e2e_trigger_section(ticket: Optional[Ticket]) -> str:
+    if not ticket or not getattr(ticket, "e2e_required", False):
+        return ""
+    triggers = ", ".join(getattr(ticket, "e2e_triggers", None) or []) or "none"
+    e2e_tier = getattr(ticket, "e2e_tier", "PLAYWRIGHT_E2E")
+    return (
+        f"\nACTIVE E2E VERDICT ({e2e_tier}):\n"
+        f"- Matched triggers: {triggers}\n"
+        f"- Mandatory engine: `@playwright/test` with `CHROME_BIN` and `trace: 'retain-on-failure'` (rule: `append-to-existing-golden-journey`).\n"
+    )
 
 
 def build_qa_prompt(
@@ -52,6 +63,7 @@ def build_qa_prompt(
     q3 = chr(34) * 3
     eff_scenario, eff_lavish, eff_slug = _resolve_qa_prompt_params(user_scenario_en, ticket, lavish_path, scenario_slug)
     lavish_section = _build_qa_lavish_section(eff_lavish)
+    e2e_section = _build_e2e_trigger_section(ticket)
     assertions_str = _build_qa_assertions(assertions, eff_lavish)
     slice_flag = f" --slice {derive_slice_id(ticket)}" if ticket else ""
     protocol_section = _qa_protocol_section(target_route, eff_slug, eff_lavish, slice_flag=slice_flag)
@@ -65,7 +77,7 @@ TARGET ROUTE:
 
 SCENARIO SLUG:
 {eff_slug}
-{lavish_section}
+{lavish_section}{e2e_section}
 TRANSLATED USER SCENARIO (UBIQUITOUS DOMAIN SPEC):
 {q3}
 {eff_scenario}

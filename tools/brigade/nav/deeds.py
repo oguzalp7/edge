@@ -22,7 +22,7 @@ def _deed_matches(
 
 def _is_canonical_meta_bullet(stripped: str) -> bool:
     low = stripped.lower()
-    return low.startswith(("- **paths:**", "- **owner / dri:**", "- **owner/dri:**", "- **concepts:**"))
+    return low.startswith(("- **paths:**", "- **owner / dri:**", "- **owner/dri:**", "- **concepts:**", "- **contracts:**"))
 
 
 def _extract_deed_body_lines(body: str, deed_dir: Path, repo_root: Path, cap: int) -> List[str]:

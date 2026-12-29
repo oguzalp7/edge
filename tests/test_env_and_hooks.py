@@ -1388,3 +1388,233 @@ def test_utf8_bom_transcript_handled_by_dispatch_and_role_detection(
     )
     assert role == "ORCHESTRATOR"
     assert source == "transcript_root"
+
+
+def _write_isolated_pro_tier(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    tier_file = tmp_path / "edge_tier_pro.json"
+    tier_file.write_text(
+        json.dumps(
+            {
+                "tier": "pro",
+                "branch": "main",
+                "overrides": {},
+                "updated_at": "2026-12-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(tier_file))
+    return tier_file
+
+
+def test_dispatch_generic_read_file_no_mistakes_does_not_poison_active_orchestrator(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _isolate_runtime_paths(monkeypatch, tmp_path)
+    _write_isolated_pro_tier(monkeypatch, tmp_path)
+    dispatch = _load_dispatch_module()
+
+    tp = _write_transcript(
+        tmp_path / "orch_read_brigade_skill.jsonl",
+        [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "content": "/edge-orchestrator fix hook self-poisoning",
+            },
+            {
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "content": "Checking skills/edge-brigade/SKILL.md and no-mistakes exemption logic.",
+            },
+            {
+                "step_index": 7,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "content": (
+                    "skills/edge-brigade/SKILL.md:239: run brigade prepare-ship before "
+                    "no-mistakes and pipeline-attestation"
+                ),
+            },
+        ],
+    )
+
+    # 1. Active session with persisted edge_active_sessions/<cid>.json marker
+    marked_cid = "orch-marked-generic-nm"
+    paths["sessions_dir"].mkdir(parents=True, exist_ok=True)
+    (paths["sessions_dir"] / f"{marked_cid}.json").write_text(
+        json.dumps({"conversationId": marked_cid, "reason": "explicit_trigger"}),
+        encoding="utf-8",
+    )
+    marked_payload: Dict[str, Any] = {
+        "conversationId": marked_cid,
+        "transcriptPath": str(tp),
+        "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Implement fix"}},
+    }
+    enforced_m, reason_m = dispatch.should_enforce_hooks(marked_payload)
+    assert enforced_m is True
+    assert reason_m != "no_mistakes_exempt"
+    res_m = _run_dispatch_in_process(dispatch, monkeypatch, capsys, "pre_tool", marked_payload)
+    assert res_m.get("decision") == "allow"
+    assert res_m.get("reason") != "NO_MISTAKES_HEADLESS_EXEMPTION"
+    assert res_m.get("overwrite", {}).get("model") == "gemini-helium-medium"
+
+    # 2. Active session discovered via /edge-orchestrator transcript step 0 (no pre-existing marker)
+    fresh_payload: Dict[str, Any] = {
+        "conversationId": "orch-prompt-generic-nm",
+        "transcriptPath": str(tp),
+        "toolCall": {"name": "swarm", "args": {"action": "add", "name": "coder", "brief": "Implement fix"}},
+    }
+    enforced_f, reason_f = dispatch.should_enforce_hooks(fresh_payload)
+    assert enforced_f is True
+    assert reason_f != "no_mistakes_exempt"
+    res_f = _run_dispatch_in_process(dispatch, monkeypatch, capsys, "pre_tool", fresh_payload)
+    assert res_f.get("decision") == "allow"
+    assert res_f.get("reason") != "NO_MISTAKES_HEADLESS_EXEMPTION"
+    assert res_f.get("overwrite", {}).get("model") == "gemini-helium-medium"
+
+
+def test_dispatch_tool_call_args_no_mistakes_markers_do_not_trigger_exemption(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _isolate_runtime_paths(monkeypatch, tmp_path)
+    _write_isolated_pro_tier(monkeypatch, tmp_path)
+    dispatch = _load_dispatch_module()
+
+    cid = "orch-tool-args-nm"
+    paths["sessions_dir"].mkdir(parents=True, exist_ok=True)
+    (paths["sessions_dir"] / f"{cid}.json").write_text(
+        json.dumps({"conversationId": cid, "reason": "explicit_trigger"}),
+        encoding="utf-8",
+    )
+    tp = _write_transcript(
+        tmp_path / "orch_clean_tp.jsonl",
+        [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "content": "/edge-orchestrator start slice",
+            }
+        ],
+    )
+
+    tool_calls: Tuple[Dict[str, Any], ...] = (
+        {"name": "read_file", "args": {"Path": "skills/edge-no-mistakes/SKILL.md"}},
+        {
+            "name": "write_file",
+            "args": {"Path": "src/app.ts", "Content": "## What Changed\n- pipeline-attestation"},
+        },
+        {
+            "name": "swarm",
+            "args": {"action": "add", "name": "coder", "brief": "Fix no-mistakes self-poisoning"},
+        },
+    )
+    for tc in tool_calls:
+        payload: Dict[str, Any] = {
+            "conversationId": cid,
+            "transcriptPath": str(tp),
+            "toolCall": tc,
+        }
+        enforced, reason = dispatch.should_enforce_hooks(payload)
+        assert enforced is True, f"toolCall.args must not exempt active session: {tc}"
+        assert reason != "no_mistakes_exempt"
+
+    res_write = _run_dispatch_in_process(
+        dispatch,
+        monkeypatch,
+        capsys,
+        "pre_tool",
+        {"conversationId": cid, "transcriptPath": str(tp), "toolCall": tool_calls[1]},
+    )
+    assert res_write.get("decision") == "deny"
+
+    res_swarm = _run_dispatch_in_process(
+        dispatch,
+        monkeypatch,
+        capsys,
+        "pre_tool",
+        {"conversationId": cid, "transcriptPath": str(tp), "toolCall": tool_calls[2]},
+    )
+    assert res_swarm.get("decision") == "allow"
+    assert res_swarm.get("overwrite", {}).get("model") == "gemini-helium-medium"
+
+
+def test_dispatch_armed_orchestrator_casual_no_mistakes_followup_stays_enforced_while_headless_exempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _isolate_runtime_paths(monkeypatch, tmp_path)
+    env = _load_env_module()
+    dispatch = _load_dispatch_module()
+
+    cid = "orch-armed-casual-nm"
+    tp = _write_transcript(
+        tmp_path / "orch_armed_tp.jsonl",
+        [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "content": "/edge-orchestrator diagnose hooks",
+            }
+        ],
+    )
+
+    # 1. Arm session via explicit /edge-orchestrator trigger
+    enforced_arm, reason_arm = dispatch.should_enforce_hooks(
+        {
+            "conversationId": cid,
+            "lastUserInput": "/edge-orchestrator diagnose hooks",
+            "transcriptPath": str(tp),
+        }
+    )
+    assert enforced_arm is True
+    assert reason_arm == "explicit_trigger"
+    assert (paths["sessions_dir"] / f"{cid}.json").is_file()
+
+    # 2. Follow-up user turn casually mentioning "no-mistakes" (no NO_MISTAKES=1 env var) MUST stay enforced
+    followup_payload: Dict[str, Any] = {
+        "conversationId": cid,
+        "lastUserInput": "Why did the no-mistakes exemption trigger on our orchestrator turn?",
+        "transcriptPath": str(tp),
+        "toolCall": {"name": "write_file", "args": {"Path": "src/app.ts", "Content": "x"}},
+    }
+    enforced_fu, reason_fu = dispatch.should_enforce_hooks(followup_payload)
+    assert enforced_fu is True
+    assert reason_fu != "no_mistakes_exempt"
+    res_fu = _run_dispatch_in_process(dispatch, monkeypatch, capsys, "pre_tool", followup_payload)
+    assert res_fu.get("decision") == "deny"
+
+    # 3. Explicit NO_MISTAKES=1 env var STILL exempts even the armed session
+    monkeypatch.setenv("NO_MISTAKES", "1")
+    enforced_env, reason_env = dispatch.should_enforce_hooks(followup_payload)
+    assert enforced_env is False
+    assert reason_env == "no_mistakes_exempt"
+    monkeypatch.delenv("NO_MISTAKES", raising=False)
+
+    # 4. Un-armed headless no-mistakes worker remains exempt even under hooks_mode="strict"
+    env.save_machine_config(env.MachineConfig(hooks_mode="strict"))
+    headless_tp = _write_transcript(
+        tmp_path / "headless_nm_worker.jsonl",
+        [
+            {
+                "step_index": 0,
+                "type": "SYSTEM_MESSAGE",
+                "source": "SYSTEM",
+                "content": "Headless no-mistakes worker: produce pipeline-attestation JSON.",
+            }
+        ],
+    )
+    headless_payload: Dict[str, Any] = {
+        "conversationId": "headless-nm-worker-1",
+        "transcriptPath": str(headless_tp),
+        "toolCall": {"name": "write_file", "args": {"Path": "src/app.ts", "Content": "x"}},
+    }
+    enforced_hl, reason_hl = dispatch.should_enforce_hooks(headless_payload)
+    assert enforced_hl is False
+    assert reason_hl == "no_mistakes_exempt"
+    assert _run_dispatch_in_process(dispatch, monkeypatch, capsys, "pre_tool", headless_payload) == {
+        "decision": "allow"
+    }

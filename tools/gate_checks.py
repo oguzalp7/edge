@@ -4,12 +4,15 @@ from pathlib import Path
 from typing import Any, Optional, Tuple
 
 from tools.gate_cc import compute_source_max_cc
-from tools.gate_git import get_changed_rel_paths, read_changed_prod_files
+from tools.gate_git import get_changed_lines_by_file, get_changed_rel_paths, read_changed_prod_files
 from tools.gate_static import (
+    OBSERVABILITY_JS_SUFFIXES,
     PRODUCTION_CODE_SUFFIXES,
     GateResult,
     count_sql_leaks,
     find_mock_fallback_violations,
+    find_observability_hygiene_violations,
+    find_python_annotation_violations,
     is_action_controller_path,
     is_excluded_non_prod_path,
 )
@@ -139,3 +142,40 @@ def check_mock_fallbacks(target_repo: Path, run_cmd: Any, base_ref: Optional[str
     if violations:
         return GateResult(1, "Mock Fallback Purity Gate", False, f"Found {len(violations)} synthetic mock/default fallback violation(s) in production code.", violations[:10])
     return GateResult(1, "Mock Fallback Purity Gate", True, "Zero production DEFAULT_*/MOCK_* fallbacks detected.")
+
+
+def check_observability_hygiene(target_repo: Path, run_cmd: Any, base_ref: Optional[str] = "HEAD~1") -> GateResult:
+    """Detect empty TS/JS catch blocks, silent Python broad except handlers, and legacy puppeteer imports on changed lines."""
+    changed_map = get_changed_lines_by_file(target_repo, run_cmd, base_ref or "HEAD~1")
+    allowed_suffixes = (*OBSERVABILITY_JS_SUFFIXES, ".py")
+    violations = []
+    for rel_path, changed_lines in changed_map.items():
+        if is_excluded_non_prod_path(rel_path) or Path(rel_path).suffix.lower() not in allowed_suffixes:
+            continue
+        full_path = target_repo / rel_path
+        if not full_path.is_file():
+            continue
+        content = full_path.read_text(encoding="utf-8", errors="replace")
+        violations.extend(find_observability_hygiene_violations(rel_path, content, changed_lines=changed_lines))
+    if violations:
+        return GateResult(1, "Observability Hygiene Gate", False, f"Found {len(violations)} silent exception / empty catch / legacy puppeteer violation(s).", violations[:10])
+    return GateResult(1, "Observability Hygiene Gate", True, "Zero silent exception, empty catch, or legacy puppeteer violations on changed lines.")
+
+
+def check_python_type_annotations(target_repo: Path, run_cmd: Any, base_ref: Optional[str] = "HEAD~1") -> GateResult:
+    """Detect public Python functions/methods missing type annotations on changed lines."""
+    changed_map = get_changed_lines_by_file(target_repo, run_cmd, base_ref or "HEAD~1")
+    violations = []
+    for rel_path, changed_lines in changed_map.items():
+        if is_excluded_non_prod_path(rel_path) or Path(rel_path).suffix.lower() != ".py":
+            continue
+        if not rel_path.startswith(("tools/", "src/")):
+            continue
+        full_path = target_repo / rel_path
+        if not full_path.is_file():
+            continue
+        content = full_path.read_text(encoding="utf-8", errors="replace")
+        violations.extend(find_python_annotation_violations(rel_path, content, changed_lines=changed_lines))
+    if violations:
+        return GateResult(1, "Python Type-Annotation Gate", False, f"Found {len(violations)} untyped public Python function/method violation(s).", violations[:10])
+    return GateResult(1, "Python Type-Annotation Gate", True, "All changed public Python functions/methods are explicitly type-annotated.")

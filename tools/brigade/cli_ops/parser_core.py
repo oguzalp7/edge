@@ -135,6 +135,7 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_start.add_argument("--parent-issue", type=int, default=None, help="Linked parent Frontier/Spec tracker issue number")
     p_start.add_argument("--offline", action="store_true", help="Use local tracker backend")
     p_start.add_argument("--allow-overlap", action="store_true", default=False, help="Allow overlapping expected_files with active slices")
+    p_start.add_argument("--tier", default="auto", choices=["auto", "trivial", "standard", "critical"], help="Slice blast-radius tier (default: auto)")
 
     p_prompt = subparsers.add_parser("prompt", help="Compose and print 2-layer prompt for a station")
     p_prompt.add_argument("repo", help="Path to target repository")
@@ -160,3 +161,11 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_fin.add_argument("--no-auto-merge", action="store_true", help="Do not auto-merge Two-Way Door PRs")
     p_fin.add_argument("--offline", action="store_true", help="Use local tracker backend")
     _add_slice_arg(p_fin)
+
+    p_fc = subparsers.add_parser("fast-close", help="Post-research / pre-surgery exit ramp returning worktree cleanly")
+    p_fc.add_argument("repo", help="Path to target repository")
+    p_fc.add_argument("--reason", default="Fast-closed after research/triage", help="Reason for fast-closing slice")
+    p_fc.add_argument("--applied", action="store_true", help="Mark changes as applied manually")
+    p_fc.add_argument("--force", action="store_true", help="Force fast-close past normal state guards")
+    p_fc.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    _add_slice_arg(p_fc)

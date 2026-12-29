@@ -4,7 +4,14 @@ from typing import List, Optional, Tuple
 
 from tools.gate_cc import count_source_sloc
 from tools.gate_metrics import compute_dryer_clones
-from tools.gate_checks import check_complexity_non_regression, check_layer_leakage, check_migration_gate, check_mock_fallbacks
+from tools.gate_checks import (
+    check_complexity_non_regression,
+    check_layer_leakage,
+    check_migration_gate,
+    check_mock_fallbacks,
+    check_observability_hygiene,
+    check_python_type_annotations,
+)
 from tools.gate_git import (
     check_ghost_root_directories as _ghost_dir_check,
     check_navigation_gate as _nav_gate_check,
@@ -61,6 +68,12 @@ class GateCheckMethodsMixin:
 
     def check_mock_fallbacks(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
         return check_mock_fallbacks(self.target_repo, self._run_cmd, base_ref=base_ref)
+
+    def check_observability_hygiene(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
+        return check_observability_hygiene(self.target_repo, self._run_cmd, base_ref=base_ref)
+
+    def check_python_type_annotations(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
+        return check_python_type_annotations(self.target_repo, self._run_cmd, base_ref=base_ref)
 
     def check_type_escapes(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
         return check_type_escapes(self.target_repo, self._run_cmd, base_ref=base_ref)

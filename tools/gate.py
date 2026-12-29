@@ -58,6 +58,8 @@ class EdgeVerificationGate(GateCheckMethodsMixin):
         results.extend([
             self.check_complexity_non_regression(base_ref=base_ref),
             self.check_mock_fallbacks(base_ref=base_ref),
+            self.check_observability_hygiene(base_ref=base_ref),
+            self.check_python_type_annotations(base_ref=base_ref),
             self._run_profile_gated(profiles, "type_escapes", "Type Escape Gate", lambda: self.check_type_escapes(base_ref=base_ref)),
             self._run_profile_gated(profiles, "dual_theme_and_a11y", "Dual-Theme & A11y Heuristic Gate", lambda: self.check_dual_theme_and_a11y(base_ref=base_ref)),
             self._run_profile_gated(profiles, "force_dynamic", "Next.js Force-Dynamic SSR Guard", lambda: self.check_force_dynamic(base_ref=base_ref)),

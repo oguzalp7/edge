@@ -18,7 +18,8 @@ Challenge every existing and proposed rule to prevent prompt rot and cognitive d
    - Reject rules or pointers caching facts discoverable in 1 command (`package.json`, `ls`, directory listings).
    - Identify rules contaminated by project-specific framework names or paths that leaked into global `agents/*.md` personas; demote to `.edge/stations/<role>.md` or retire.
 
-3. **One-In, One-Out Physical Line Budget Compaction:**
+3. **One-In, One-Out Compaction & Prose Demotion (`DETERMINIZE_FIRST`):**
+   - Actively hunt for existing statically checkable rules inside `agents/*.md` and `rules/*.md` that can be **demoted out of prose** into deterministic gates, hooks, linters, or tests (freeing line budget).
    - Strictly enforce physical line ceilings: <= 60 lines for `agents/*.md` and <= 40 lines for `.edge/stations/*.md`.
    - For every newly proposed invariant, identify an existing low-value or `citation_count == 0` line to prune or compact.
 

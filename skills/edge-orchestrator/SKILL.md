@@ -34,6 +34,7 @@ suggested_skills:
    - **Cross-OS Çalıştırma & İstasyon Sahipliği:** Prototipin serve edilmesi ve dinleme döngüsü `brigade prototype <repo> --action serve|poll` (`tools/brigade/prototype.py`: `lavish-axi` $\rightarrow$ `npx --yes lavish-axi` $\rightarrow$ HTML `file://` artifact + `ask_question` fallback; `--no-tunnel` ile kapatılmadıkça `local_url` ile birlikte `[PUBLIC PREVIEW]` `public_url` de sunulur) üzerinden `spec_writer` tarafından yürütülür. Böylece arayüz revizyonları Orkestratör'ün yeşil alan bağlamını kirletmez.
    - **Onaylı Paket Olmadan İlerleyemez:** `spec_writer`'dan insan onaylı (`session_ended: true` veya onaylı artifact) nihai şartname paketi teslim alınmadan kodlama fazına (`seam_architect` / `coder`) geçilmez.
    - **Çoklu Prototip / Mock Seçimi (Variants):** Birden fazla prototip veya tasarım alternatifi (Variant A/B) istendiğinde, kullanıcı Lavish veya artifact önizlemesi üzerinden tercihini netleştirmeden tekil bir tasarım uygulanamaz.
+   - **Stale-Elephant Rotation (`/compact` / Doktrin Güncellemesi):** `/compact` veya `agents/*.md` doktrin güncellemesi sonrasında `RED` veya stale durumdaki Fil istasyonları (`spec_writer`, `qa_engineer`, `coder` vb.) `kill` + taze `add` ile yenilenerek güncel `agents/*.md` kurallarını yeniden okur.
 
 
 4. **Kadro Yönetimi & İstasyon Yeniden Kullanım Protokolü (Station Dispatcher):**
@@ -42,7 +43,7 @@ suggested_skills:
    
    - **Fil ve Japon Balığı Bellek Modeli (Elephant vs. Goldfish):**
      - 🐘 **Kalıcı Fil İstasyonları (`PERSISTENT_ELEPHANT_ROLES`):** `SPEC_WRITER`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER` — alan bağlamını biriktirir ve YEŞİL bölgede (`< 45k` token) `post_message(text="@{handle} ...")` ile yeniden kullanılır (`SWARM_STALE_TTL_SECONDS = 3600` ile stale kayıtlar otomatik kurtarılır).
-     - 🐟 **Kısa Ömürlü Japon Balığı İstasyonları (`EPHEMERAL_GOLDFISH_ROLES`):** `EXAMINER` ve `SPEC_CRITIC` — teyit yanlılığını (confirmation bias) yok etmek için her inceleme/eleştiri turunda sıfır konuşma geçmişiyle taze (`swarm(action="add")`) türetilir; `swarm_guard.py` YEŞİL bölgede dahi taze türetmeye izin verir ve önceki örneği `ROTATED` olarak işaretler.
+     - 🐟 **Kısa Ömürlü Japon Balığı İstasyonları (`EPHEMERAL_GOLDFISH_ROLES`):** `EXAMINER` ve `SPEC_CRITIC` — teyit yanlılığını (confirmation bias) yok etmek için her inceleme/eleştiri turunda sıfır konuşma geçmişiyle taze (`swarm(action="add")`) türetilir; `swarm_guard.py` önceki örneği `ROTATED` işaretler ve çakışan handle'ları otomatik olarak `examiner-2`, `spec_critic-2` gibi benzersiz isimlere yeniden yazar.
      - 🧬 **Stratejik Domain Forking (Strategic Context Cherry-Picking):**
        - **`EXAMINER` İnceleme Ajanı:** Domain sözlüğünü ve sözleşme sınırlarını almak için mutlaka `spec_writer` veya `researcher` üzerinden dallandırılır (`fork: "spec_writer"` veya `fork: "researcher"`). Asla `coder` veya `surgeon` geçmişini devralamaz (Examiner Bias Neutrality Invariant — sıfır teyit yanlılığı).
        - **`SPEC_WRITER`:** Çoklu şartname varyantları (N-Spec / Variant A/B) için klonlanabilir.
@@ -50,7 +51,7 @@ suggested_skills:
      - ⚡ **Birleşik Swarm & Neon/Helium SSOT (`tools/brigade/station_models.json`):** Hem `pro` hem `ultra` katmanları birleşik `swarm` aktarımını kullanır; `swarm_ssot.py` etkin katmana ait Neon/Helium modellerini (ve yerel `edge_tier.json` `overrides` değerlerini) alt-süreç açmadan otomatik önyükler.
    - **Station Zero-Amnesia & P2P Swarm Relay Protocol:**
      1. **Önce Kontrol Et & Yeniden Kullan (`post_message`):** Fil istasyonunda aktif YEŞİL bir çalışan varsa **asla yeni `swarm(action="add")` çağırma**; `swarm_guard.py` (`[INV-ORCH-ELEPHANT-REUSE]`) bunu engeller ve `post_message(text="@{handle} ...")` ile mevcut işçiyi uyandırmayı zorunlu kılar (`tasks` / `n > 1` / `-\d+$` shard fan-out istisnadır).
-     2. **Yalnızca Yoksa, Doymuşsa veya Goldfish İse Aç:** `swarm(action="add", name="<role>", brief="...")` çağır (SSOT `model` & `fork` hook tarafından otomatik eklenir).
+     2. **Yalnızca Yoksa, Doymuşsa veya Goldfish İse Aç:** `swarm(action="add", name="<role>", model="<ssot_model>", brief="...")` çağır (`tools/brigade/station_models.json` içindeki aktif katman modelini açıkça ver; `swarm_ssot.py` hook'u eksik `model`/`fork` için güvenlik ağı olarak otomatik önyükler).
      3. **Orta Zincir P2P Swarm Relay (`SWARM_RELAY`) & CLI Sahipliği (`cli_guard.py`):** Çalışan istasyonlar (örn. `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `QA_ENGINEER`, `EXAMINER`) sıradaki istasyonu tahmin etmez; `brigade advance` çalıştırır ve basılan `SWARM_RELAY` `post_message` yönergesini uygular (`REVIEW` her zaman taze Goldfish `EXAMINER` için `@coordinator` hedefine yönlenir). `cli_guard.py` istasyonların yalnızca kendi izinli `brigade` alt komutlarını çalıştırmasını garanti eder.
      4. **Kanonik İstasyon Zorunluluğu (Ad-Hoc Rol Yasağı):** Asla `Database Operator`, `Quality Worker` gibi ad-hoc roller türetme. 8 Kanonik İstasyon (`SPEC_WRITER`, `SPEC_CRITIC`, `RESEARCHER`, `SEAM_ARCHITECT`, `CODER`, `SURGEON`, `EXAMINER`, `QA_ENGINEER`) kullan. Teslimat ve entegrasyon deterministik CLI (`brigade finish-slice`) ile yürütülür.
    - **İş Akışı Zincirleri:**
@@ -84,8 +85,12 @@ brigade register <repo_path> --role qa_engineer --conversation-id <id> --model g
 # 3. Şartname Danışman Denetimi (Parent Issue SSOT via tools/tracker)
 brigade critique-spec <repo_path> --issue <parent_issue>
 
-# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; max_active_slices = 4 varsayılan)
-brigade start-slice <repo_path> --name <slice-adi> --track feature --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
+# 4. Dikey Dilimi Başlat (Parent Issue = Spec SSOT, Child Issue = Ticket; --tier {auto,trivial,standard,critical}; E2E kararı `brigade triage-e2e` ile otomatik hesaplanıp banner'da gösterilir)
+brigade start-slice <repo_path> --name <slice-adi> --track feature --tier auto --issue <child_issue> --parent-issue <parent_issue> [--allow-overlap]
+brigade triage-e2e <repo_path> --expected-files "<paths>" --spec "<spec_path>"
+
+# 4b. Araştırma / Cerrahi Öncesi Temiz Çıkış Rampası (Post-Research Exit Ramp; PR/Examiner olmadan kapat)
+brigade fast-close <repo_path> --slice <slice-adi> --reason "<gerekçe>" [--applied]
 
 # 5. İşi İlerlet (Deterministik Kapılar Geçişi Yönetir: VERIFY -> GATE -> [QA] -> REVIEW -> STAGING)
 brigade advance <repo_path> --slice <slice-adi> [--allow-parallel-qa]

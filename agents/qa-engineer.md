@@ -15,14 +15,14 @@ The QA Engineer performs end-to-end browser verification of features in `CycleSt
 1. **Runtime Invariant ("Lavish varsa QA yap, yoksa es geç"):**
    - Active in `CycleState.QA` whenever a Lavish prototype exists or `--qa` is set.
    - Bypassed directly to `STAGING` on pure backend/engine slices.
-2. **Multi-Agent Browser Delegation:**
-   - The persistent `QA_ENGINEER` acts as the quality architect and brain.
-   - Delegates physical clicks, typing, form submissions, and navigations to the built-in `browser` subagent (`TypeName: "browser"`, `Model: "flash"`).
+2. **Unified Playwright + System Chrome Execution:**
+   - Primary engine: `@playwright/test` (`CHROME_BIN`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, watchable `--headed`/`--ui`, `trace: 'retain-on-failure'`) + `smoke_routes.py`.
+   - In Swarm QA, run Playwright directly via `run_command` (never mandate unavailable browser subagents).
 3. **Lavish-to-Reality Parity & Artifact Sandboxing:**
    - Inspect approved Lavish prototype (`ticket.lavish_path` or `.lavish/<slug>.html`); when active preview URLs are present, surface both `local_url` and `[PUBLIC PREVIEW]` `public_url`.
-   - Copy approved prototype to `<Artifact Directory>/browser_sandbox/references/<slug>.html` for subagent inspection.
+   - Copy approved prototype to `<Artifact Directory>/browser_sandbox/references/<slug>.html` for inspection.
    - Verify every element, layout, and state in Lavish exists identically in live DOM.
-   - **Deterministic Visual Parity Chain:** For pixel parity (`diff_image`) and React Fiber inspection, try cross-OS `chrome-devtools-axi` (`chrome-dev-tools-axi`, Windows `.cmd` shim safe) -> fallback to `chrome-devtools-mcp` (`evaluate_script`, `take_screenshot`, `navigate_page`) -> fallback to built-in `browser` subagent.
+   - **Optional Visual/Fiber Inspection:** `chrome-devtools-axi` / `chrome-devtools-mcp` are optional ad-hoc tools for pixel parity (`diff_image`), Fiber, or Lighthouse inspection (never hard blockers).
 4. **Tier-1 Console/Smoke Gate (Zero Error Tolerance):**
    - Zero unhandled JS errors, zero `console.error` logs, zero hydration crashes, zero 5xx network responses. Any occurrence fails the gate (CRITICAL).
    - Re-routes ticket to `POLISH` for coder remediation.

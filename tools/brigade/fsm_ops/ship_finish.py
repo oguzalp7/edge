@@ -122,3 +122,42 @@ class FsmShipFinishMixin:
             print(f"[WARN] {t_msg}")
             msg = f"{msg} (Warning: {t_msg})"
         return True, msg
+
+    def _validate_fast_close_state(self, ticket: Optional[Ticket], curr: CycleState, force: bool) -> Optional[str]:
+        if not ticket and curr == CycleState.IDLE:
+            return "No active slice to fast-close. Brigade is IDLE."
+        if force:
+            return None
+        if curr == CycleState.AWAITING_MERGE:
+            return f"Cannot fast-close slice in {curr.value} without --force."
+        allowed_states = (CycleState.IDLE, CycleState.TRIAGE, CycleState.RED_TEST, CycleState.SURGERY, CycleState.PAUSED)
+        if curr in allowed_states:
+            return None
+        is_trivial = bool(ticket and getattr(ticket, "tier", "standard") == "trivial")
+        if is_trivial and curr in (CycleState.VERIFY, CycleState.GATE, CycleState.REVIEW):
+            return None
+        return f"Cannot fast-close non-trivial slice in {curr.value} without --force."
+
+    def fast_close(
+        self, reason: str = "Fast-closed after research/triage", applied: bool = False, force: bool = False
+    ) -> Tuple[bool, str]:
+        """Cleanly exit a slice without PR/Examiner ceremony, preserving commits when unmerged."""
+        from tools.brigade.locks import release_qa_lock
+        from tools.brigade.worktree import return_worktree
+        from tools.brigade.worktree_git import is_native_worktree_path
+
+        ticket = self.state.active_ticket
+        err = self._validate_fast_close_state(ticket, self.state.current_state, force)
+        if err:
+            return False, err
+        if ticket and ticket.worktree_path:
+            ret_kwargs: Dict[str, Any] = {"force": True}
+            if is_native_worktree_path(ticket.worktree_path) and not applied:
+                ret_kwargs["base_branch"] = self.state.base_branch or "development"
+                ret_kwargs["preserve_commits"] = True
+            call_facade("return_worktree", return_worktree)(self.target_repo, ticket.worktree_path, **ret_kwargs)
+        if getattr(self, "slice_id", None):
+            release_qa_lock(self.target_repo, self.slice_id)
+        outcome = "APPLIED_MANUALLY" if applied else "FAST_CLOSED"
+        self._finalize_active_slice(f"{outcome}: {reason}", outcome=outcome)
+        return True, f"Slice fast-closed ({outcome}): {reason}"

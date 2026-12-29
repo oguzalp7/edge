@@ -22,6 +22,7 @@ from tools.distill.cli_cmds import (
 )
 from tools.distill.cli_ops import cmd_check_budget, cmd_inbox, cmd_intents, cmd_sessions
 from tools.distill.cli_parser import build_parser
+from tools.distill.lexical_gate import classify_determinizability
 
 DISPATCH_MAP: Dict[str, Callable[[Any], int]] = {
     "harvest": cmd_harvest,
@@ -35,9 +36,24 @@ DISPATCH_MAP: Dict[str, Callable[[Any], int]] = {
 }
 
 
+def _attach_determinize_flag(parser: Any) -> None:
+    """Attach --determinize-only to the candidates subparser."""
+    for action in getattr(parser, "_actions", ()):
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict) and "candidates" in choices:
+            p_cand = choices["candidates"]
+            if not any("--determinize-only" in opt.option_strings for opt in getattr(p_cand, "_actions", ())):
+                p_cand.add_argument(
+                    "--determinize-only",
+                    action="store_true",
+                    help="Filter to DETERMINIZE_FIRST candidates",
+                )
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Parse CLI arguments and dispatch selected edge-distill subcommand."""
     parser = build_parser()
+    _attach_determinize_flag(parser)
     args = parser.parse_args(argv)
     if not args.subcommand:
         parser.print_help()

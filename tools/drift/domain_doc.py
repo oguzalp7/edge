@@ -4,7 +4,7 @@ Canonical DOMAIN.md and CONTEXT.md ontology models and parsers for edge-drift.
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 LEGACY_ERROR_TAGS: Tuple[str, ...] = (
     "@inputs",
@@ -63,6 +63,15 @@ class OntologyReport:
         return any(issue.severity == "ERROR" for issue in self.issues)
 
 
+@dataclass
+class ContextV12Meta:
+    """Backward-compatible Context System v1.2 metadata parsed from root CONTEXT.md."""
+    domain_globs: Dict[str, List[str]] = field(default_factory=dict)
+    concept_ids: List[str] = field(default_factory=list)
+    domain_contracts: Dict[str, List[str]] = field(default_factory=dict)
+    observability_rows: List[Tuple[str, str, str]] = field(default_factory=list)
+
+
 def _split_csv_tokens(raw_value: str) -> List[str]:
     return [item.strip().strip("`").strip() for item in raw_value.split(",") if item.strip().strip("`").strip()]
 
@@ -117,7 +126,11 @@ def parse_canonical_domain_doc(
     return doc
 
 
-def _parse_domain_map_row(line: str, domain_globs: Dict[str, List[str]]) -> None:
+def _parse_domain_map_row(
+    line: str,
+    domain_globs: Dict[str, List[str]],
+    domain_contracts: Optional[Dict[str, List[str]]] = None,
+) -> None:
     stripped = line.strip()
     if not stripped.startswith("|") or _MD_TABLE_SEP_RE.match(stripped):
         return
@@ -130,6 +143,25 @@ def _parse_domain_map_row(line: str, domain_globs: Dict[str, List[str]]) -> None
     globs = _split_csv_tokens(cells[1])
     if globs:
         domain_globs[domain_name] = globs
+    if domain_contracts is not None:
+        raw_contracts = cells[3] if len(cells) >= 4 else ""
+        contracts = [tok for tok in _split_csv_tokens(raw_contracts) if tok != "-"]
+        domain_contracts[domain_name] = contracts
+
+
+def _parse_observability_row(line: str, observability_rows: List[Tuple[str, str, str]]) -> None:
+    stripped = line.strip()
+    if not stripped.startswith("|") or _MD_TABLE_SEP_RE.match(stripped):
+        return
+    cells = [c.strip() for c in stripped.strip("|").split("|")]
+    if len(cells) < 2:
+        return
+    surface = cells[0].strip("`").strip()
+    if not surface or surface.lower() == "surface":
+        return
+    location = cells[1].strip()
+    notes = cells[2].strip() if len(cells) >= 3 else ""
+    observability_rows.append((surface, location, notes))
 
 
 def _parse_glossary_row(line: str, concept_ids: List[str]) -> None:
@@ -147,20 +179,36 @@ def _parse_glossary_row(line: str, concept_ids: List[str]) -> None:
             _append_unique(concept_ids, cid)
 
 
-def parse_context_glossary(markdown_text: str) -> Tuple[Dict[str, List[str]], List[str]]:
-    """Parses root CONTEXT.md into (domain_globs, concept_ids)."""
+def _classify_context_section(heading: str) -> str:
+    if heading == "domain map":
+        return "domain_map"
+    if heading == "closed concept glossary":
+        return "glossary"
+    if heading == "observability surface":
+        return "observability"
+    return "other"
+
+
+def parse_context_v1_2(markdown_text: str) -> ContextV12Meta:
+    """Parses root CONTEXT.md into ContextV12Meta (supports v1.0 3-col and v1.2 4-col tables)."""
     cleaned = markdown_text.lstrip("\ufeff")
-    domain_globs: Dict[str, List[str]] = {}
-    concept_ids: List[str] = []
+    meta = ContextV12Meta()
     section = ""
     for line in cleaned.splitlines():
         stripped = line.strip()
         if stripped.startswith("## "):
-            heading = stripped[3:].strip().lower()
-            section = "domain_map" if heading == "domain map" else ("glossary" if heading == "closed concept glossary" else "other")
+            section = _classify_context_section(stripped[3:].strip().lower())
             continue
         if section == "domain_map":
-            _parse_domain_map_row(line, domain_globs)
+            _parse_domain_map_row(line, meta.domain_globs, meta.domain_contracts)
         elif section == "glossary":
-            _parse_glossary_row(line, concept_ids)
-    return domain_globs, concept_ids
+            _parse_glossary_row(line, meta.concept_ids)
+        elif section == "observability":
+            _parse_observability_row(line, meta.observability_rows)
+    return meta
+
+
+def parse_context_glossary(markdown_text: str) -> Tuple[Dict[str, List[str]], List[str]]:
+    """Parses root CONTEXT.md into (domain_globs, concept_ids)."""
+    meta = parse_context_v1_2(markdown_text)
+    return meta.domain_globs, meta.concept_ids

@@ -69,7 +69,7 @@ def resolve_swarm_default_model(raw_name: str) -> str:
 
 def resolve_swarm_ssot_preload(raw_name: str, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Auto-preload active-tier SSOT model, effort, and fork onto swarm add calls when omitted."""
-    if not args.get("brief"):
+    if not args.get("brief") and not args.get("tasks"):
         return None
     base_name = re.sub(r"-\d+$", "", raw_name.strip().lower())
     entry = load_active_ssot_config().get((normalize_role(base_name) or base_name).lower())

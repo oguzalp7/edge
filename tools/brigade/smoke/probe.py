@@ -1,15 +1,65 @@
 """Submodule: probe."""
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import json
+import os
 import shutil
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 
 from tools.brigade.smoke.constants import _AUTH_REDIRECT_MARKERS
 from tools.brigade.smoke.models import DiscoveredRoute
 from tools.brigade.smoke.route_params import _is_auth_entry_route
+
+_LINUX_CHROME_PATHS: Tuple[str, ...] = (
+    "/usr/local/bin/google-chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+)
+_WSL_CHROME_PATHS: Tuple[str, ...] = (
+    "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
+    "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+)
+_MAC_CHROME_PATHS: Tuple[str, ...] = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+)
+_CHROME_WHICH_NAMES: Tuple[str, ...] = ("google-chrome", "chromium", "chromium-browser", "chrome")
+
+
+def _platform_chrome_candidates(env_map: Dict[str, str], plat: str) -> List[str]:
+    if plat.startswith("linux"):
+        return [*_LINUX_CHROME_PATHS, *_WSL_CHROME_PATHS]
+    if plat == "darwin":
+        return list(_MAC_CHROME_PATHS)
+    if plat.startswith("win"):
+        bases = [env_map.get("PROGRAMFILES"), env_map.get("PROGRAMFILES(X86)"), env_map.get("LOCALAPPDATA")]
+        return [os.path.join(b, "Google", "Chrome", "Application", "chrome.exe") for b in bases if b]
+    return []
+
+
+def resolve_system_chrome(
+    env: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve CHROME_BIN or platform System Chrome/Chromium binary, else None."""
+    env_map = dict(os.environ if env is None else env)
+    chrome_bin = (env_map.get("CHROME_BIN") or "").strip()
+    if chrome_bin and os.path.exists(chrome_bin):
+        return chrome_bin
+    plat = (platform_name or sys.platform).lower()
+    for candidate in _platform_chrome_candidates(env_map, plat):
+        if os.path.exists(candidate):
+            return candidate
+    for bin_name in _CHROME_WHICH_NAMES:
+        found = shutil.which(bin_name)
+        if found:
+            return found
+    return None
 
 def _is_auth_redirected(route_pattern: str, final_url: str) -> bool:
     if _is_auth_entry_route(route_pattern):
@@ -55,12 +105,25 @@ def _playwright_node_probe(
 ) -> Optional[Dict[str, Any]]:
     if not shutil.which("node"):
         return None
+    chrome_path = resolve_system_chrome()
+    sub_env = dict(os.environ)
+    if chrome_path:
+        sub_env["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"] = "1"
+        sub_env["CHROME_BIN"] = chrome_path
+    launch_expr = (
+        "const execPath = process.env.CHROME_BIN || '';"
+        "const launch = async () => {"
+        "  if (execPath) { try { return await chromium.launch({ headless: true, executablePath: execPath }); } catch (_e) {} }"
+        "  return await chromium.launch({ headless: true });"
+        "};"
+        "const browser = await launch();"
+    )
     script = (
         "const { chromium } = require('playwright');"
         "(async () => {"
         "  const url = process.argv[1]; const cookie = process.argv[2] || '';"
         "  const hardTimeout = Math.max(200, parseInt(process.argv[3] || '5000', 10));"
-        "  const browser = await chromium.launch({ headless: true });"
+        f"  {launch_expr}"
         "  const ctx = await browser.newContext(cookie ? { extraHTTPHeaders: { Cookie: cookie } } : {});"
         "  const page = await ctx.newPage();"
         "  const consoleErrors = []; const pageErrors = []; const failedRequests = [];"
@@ -92,6 +155,7 @@ def _playwright_node_probe(
             capture_output=True,
             text=True,
             timeout=30,
+            env=sub_env,
         )
         if proc.returncode == 0 and proc.stdout.strip():
             return json.loads(proc.stdout.strip().splitlines()[-1])
