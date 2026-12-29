@@ -4,10 +4,16 @@ Track execution runners (core, ui, tests, clones, types, all) for edge-audit CLI
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Union
 
 from tools.audit.reporters import ConsoleReporter, JsonReporter, MarkdownReporter, ToonReporter
 from tools.audit.scanner import FileScanner
+from tools.audit.shape_clones import (
+    ShapeCloneScanner,
+    format_shape_clones_human,
+    format_shape_clones_markdown,
+    format_shape_clones_toon,
+)
 from tools.audit.ts_discipline import (
     TsDisciplineAuditor,
     format_human as ts_format_human,
@@ -45,27 +51,46 @@ def _cluster_to_dict(c: Any) -> Dict[str, Any]:
     }
 
 
-def run_clones_track(target_path: Path, output_format: str = "human") -> str:
+def run_clones_track(target_path: Union[Path, str], output_format: str = "human") -> str:
     from tools.audit.dryer import TREE_SITTER_AVAILABLE, DryerScanner
-    if not TREE_SITTER_AVAILABLE:
-        return "⚠️ tree-sitter or tree-sitter-language-pack not found. Clones track unavailable."
-    scanner = DryerScanner()
-    pairs = scanner.scan_path(target_path)
-    clusters = scanner.cluster_clones(pairs)
+
+    target = Path(target_path)
+    shape_report = ShapeCloneScanner().scan(target)
+    pairs: List[Any] = []
+    clusters: List[Any] = []
+    if TREE_SITTER_AVAILABLE:
+        scanner = DryerScanner()
+        pairs = scanner.scan_path(target)
+        clusters = scanner.cluster_clones(pairs)
 
     if output_format == "json":
-        return json.dumps({"clones": {
-            "total_pairs": len(pairs),
-            "total_clusters": len(clusters),
-            "pairs": [_pair_to_dict(p) for p in pairs],
-            "clusters": [_cluster_to_dict(c) for c in clusters],
-        }}, indent=2)
+        return json.dumps({
+            "clones": {
+                "total_pairs": len(pairs),
+                "total_clusters": len(clusters),
+                "pairs": [_pair_to_dict(p) for p in pairs],
+                "clusters": [_cluster_to_dict(c) for c in clusters],
+            },
+            "shape_clones": shape_report.to_dict(),
+        }, indent=2)
+
+    if output_format == "toon":
+        dryer_toon = encode({
+            "clones": {
+                "tree_sitter_available": TREE_SITTER_AVAILABLE,
+                "total_pairs": len(pairs),
+                "total_clusters": len(clusters),
+            }
+        })
+        return f"{dryer_toon}\n{format_shape_clones_toon(shape_report)}"
 
     is_md = output_format == "markdown"
     out = (
-        ["# 👯 DRYER Structural AST Clones Report", f"> **Target:** `{target_path}` | **Clone Pairs:** {len(pairs)} | **Clusters:** {len(clusters)}\n"]
+        ["# 👯 DRYER Structural AST Clones Report", f"> **Target:** `{target}` | **Clone Pairs:** {len(pairs)} | **Clusters:** {len(clusters)}\n"]
         if is_md else ["=" * 80, f"👯  DRYER STRUCTURAL AST CLONES ({len(pairs)} pairs, {len(clusters)} clusters)", "=" * 80]
     )
+    if not TREE_SITTER_AVAILABLE:
+        out.append("⚠️ tree-sitter or tree-sitter-language-pack not found. Structural DRYER clones skipped; shape clone analysis ran below.")
     for c in clusters:
         if is_md:
             out.append(f"### Cluster `{c.cluster_id}` (Max Similarity: {c.max_score * 100:.1f}%)")
@@ -75,6 +100,8 @@ def run_clones_track(target_path: Path, output_format: str = "human") -> str:
             out.append(f"\n📦 Cluster {c.cluster_id} (Similarity: {c.max_score * 100:.1f}%)")
             out.append(f"   Files: {', '.join(c.distinct_files)}")
             out.extend(f"   - {Path(m.file_path).name}::{m.symbol} (lines {m.start_line}-{m.end_line})" for m in c.members)
+    shape_section = format_shape_clones_markdown(shape_report) if is_md else format_shape_clones_human(shape_report)
+    out.append(f"\n{shape_section}")
     return "\n".join(out)
 
 
