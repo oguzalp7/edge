@@ -528,7 +528,10 @@ def test_f1_python_repo_start_slice_cli_and_fsm_auto_selects_pytest(
         repo,
         {
             "pyproject.toml": '[project]\nname = "edge-sample"\nversion = "0.1.0"\n',
-            "tools/sample.py": "def answer() -> int:\n    return 42\n",
+            "tools/sample_cli.py": "def answer() -> int:\n    return 42\n",
+            "tools/sample_omitted.py": "def answer() -> int:\n    return 42\n",
+            "tools/sample_none.py": "def answer() -> int:\n    return 42\n",
+            "tools/sample_blank.py": "def answer() -> int:\n    return 42\n",
         },
     )
 
@@ -549,7 +552,7 @@ def test_f1_python_repo_start_slice_cli_and_fsm_auto_selects_pytest(
         "--track",
         "feature",
         "--expected-files",
-        "tools/sample.py",
+        "tools/sample_cli.py",
     ]
     parsed = parser.parse_args(argv)
     assert parsed.test_cmd is None, f"CLI --test-cmd default must be None, got: {parsed.test_cmd!r}"
@@ -568,17 +571,17 @@ def test_f1_python_repo_start_slice_cli_and_fsm_auto_selects_pytest(
     assert reloaded.state.active_ticket.test_seam_command != "npm run test:unit"
 
     # Direct FSM start_slice with test_seam_command omitted (None) and blank ("   ")
-    for slice_name, seam_kwargs in (
-        ("py-fsm-omitted", {}),
-        ("py-fsm-none", {"test_seam_command": None}),
-        ("py-fsm-blank", {"test_seam_command": "   "}),
+    for slice_name, sample_file, seam_kwargs in (
+        ("py-fsm-omitted", "tools/sample_omitted.py", {}),
+        ("py-fsm-none", "tools/sample_none.py", {"test_seam_command": None}),
+        ("py-fsm-blank", "tools/sample_blank.py", {"test_seam_command": "   "}),
     ):
         fsm = BrigadeFSM(repo, auto_resolve=False)
         fsm.state.base_branch = "main"
         ok, ticket, msg = fsm.start_slice(
             name=slice_name,
             track="feature",
-            expected_files=["tools/sample.py"],
+            expected_files=[sample_file],
             auto_lease_worktree=False,
             **seam_kwargs,
         )
