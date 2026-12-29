@@ -418,3 +418,188 @@ def test_rules_agents_md_and_coding_standards_portable_and_preserve_tokens() -> 
     assert "wsl2-first" not in standards_low, "coding_standards.md Section 2 must no longer say WSL2-First"
     assert "cross-os" in standards_low
     assert "tools.common.env" in standards_text and "tools.common.paths" in standards_text
+
+
+# ---------------------------------------------------------------------------
+# 6. [F4 / #83] Distill WSL2 -> Windows Antigravity Brain SSOT (env.py)
+# ---------------------------------------------------------------------------
+
+
+def _clear_f4_distill_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in (
+        "EDGE_ANTIGRAVITY_DIR",
+        "GEMINI_BRAIN_ROOT",
+        "EDGE_DISTILL_STATE_FILE",
+        "EDGE_DISTILL_FACTORY_INBOX_FILE",
+        "EDGE_DISTILL_CANDIDATES_FILE",
+        "USERPROFILE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_f4_state_io_defaults_resolve_via_env_antigravity_dir_under_wsl2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools.common import env as env_mod
+    from tools.distill import state, state_io
+
+    _clear_f4_distill_env(monkeypatch)
+    # Preserve tools.distill.state re-export seams
+    assert state._default_state_path is state_io._default_state_path
+    assert state._default_factory_inbox_path is state_io._default_factory_inbox_path
+    assert state._default_candidates_path is state_io._default_candidates_path
+
+    wsl_home = tmp_path / "wsl_home"
+    win_agy = tmp_path / "mnt" / "d" / "Users" / "alice" / ".gemini" / "antigravity"
+    wsl_home.mkdir(parents=True)
+    win_agy.mkdir(parents=True)
+
+    monkeypatch.setenv("HOME", str(wsl_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: wsl_home))
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: True)
+    monkeypatch.setattr(env_mod, "_windows_host_antigravity_from_userprofile", lambda: win_agy)
+    monkeypatch.setattr(env_mod, "_scan_windows_host_antigravity_dirs", lambda: None)
+
+    # 1. WSL2 without env overrides resolves under Windows host antigravity dir (NOT WSL $HOME)
+    assert state_io._default_state_path() == (win_agy / "edge_distill_state.json").resolve()
+    assert state_io._default_factory_inbox_path() == (win_agy / "edge_factory_inbox.json").resolve()
+    assert state_io._default_candidates_path() == (win_agy / "edge_distill_candidates.json").resolve()
+
+    # 2. EDGE_ANTIGRAVITY_DIR overrides WSL host detection
+    explicit_agy = tmp_path / "explicit_agy"
+    explicit_agy.mkdir(parents=True)
+    monkeypatch.setenv("EDGE_ANTIGRAVITY_DIR", str(explicit_agy))
+    assert state_io._default_state_path() == (explicit_agy / "edge_distill_state.json").resolve()
+    assert state_io._default_factory_inbox_path() == (explicit_agy / "edge_factory_inbox.json").resolve()
+    assert state_io._default_candidates_path() == (explicit_agy / "edge_distill_candidates.json").resolve()
+
+    # 3. EDGE_DISTILL_* file overrides keep top precedence (and are .resolve()d)
+    custom_state = tmp_path / "overrides" / "sub" / ".." / "state.json"
+    custom_inbox = tmp_path / "overrides" / "sub" / ".." / "inbox.json"
+    custom_cands = tmp_path / "overrides" / "sub" / ".." / "candidates.json"
+    monkeypatch.setenv("EDGE_DISTILL_STATE_FILE", str(custom_state))
+    monkeypatch.setenv("EDGE_DISTILL_FACTORY_INBOX_FILE", str(custom_inbox))
+    monkeypatch.setenv("EDGE_DISTILL_CANDIDATES_FILE", str(custom_cands))
+    assert state_io._default_state_path() == custom_state.resolve()
+    assert state_io._default_factory_inbox_path() == custom_inbox.resolve()
+    assert state_io._default_candidates_path() == custom_cands.resolve()
+
+    # 4. Non-WSL fallback uses Path.home() / ".gemini" / "antigravity"
+    _clear_f4_distill_env(monkeypatch)
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: False)
+    wsl_agy = wsl_home / ".gemini" / "antigravity"
+    assert state_io._default_state_path() == (wsl_agy / "edge_distill_state.json").resolve()
+    assert state_io._default_factory_inbox_path() == (wsl_agy / "edge_factory_inbox.json").resolve()
+    assert state_io._default_candidates_path() == (wsl_agy / "edge_distill_candidates.json").resolve()
+
+
+def test_f4_session_miner_resolves_windows_host_brain_and_cli_brain_under_wsl2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools.common import env as env_mod
+    from tools.distill import session_miner, session_paths
+
+    _clear_f4_distill_env(monkeypatch)
+    assert hasattr(session_miner, "DEFAULT_BRAIN_ROOTS")
+    assert session_miner.DEFAULT_BRAIN_ROOTS is session_paths.DEFAULT_BRAIN_ROOTS
+
+    wsl_home = tmp_path / "wsl_home"
+    wsl_brain = wsl_home / ".gemini" / "antigravity" / "brain"
+    wsl_cli_brain = wsl_home / ".gemini" / "antigravity-cli" / "brain"
+    win_gemini = tmp_path / "mnt" / "d" / "Users" / "alice" / ".gemini"
+    win_agy = win_gemini / "antigravity"
+    win_brain = win_agy / "brain"
+    win_cli_brain = win_gemini / "antigravity-cli" / "brain"
+    for d in (wsl_brain, wsl_cli_brain, win_brain, win_cli_brain):
+        d.mkdir(parents=True)
+
+    monkeypatch.setenv("HOME", str(wsl_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: wsl_home))
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: True)
+    monkeypatch.setattr(env_mod, "_windows_host_antigravity_from_userprofile", lambda: win_agy)
+    monkeypatch.setattr(env_mod, "_scan_windows_host_antigravity_dirs", lambda: None)
+
+    # 1. WSL2 finds BOTH Windows host antigravity/brain and antigravity-cli/brain ahead of WSL $HOME
+    roots = [r.resolve() for r in session_miner.SessionMiner._resolve_default_roots()]
+    assert roots[0] == win_brain.resolve()
+    assert win_cli_brain.resolve() in roots, (
+        f"Expected Windows host antigravity-cli/brain in SessionMiner roots, got: {roots}"
+    )
+    assert roots.index(win_cli_brain.resolve()) < roots.index(wsl_brain.resolve())
+    assert roots.index(win_cli_brain.resolve()) < roots.index(wsl_cli_brain.resolve())
+
+    # 2. EDGE_ANTIGRAVITY_DIR selects sibling antigravity-cli/brain relative to override parent
+    exp_gemini = tmp_path / "explicit_gemini"
+    exp_agy = exp_gemini / "antigravity"
+    exp_brain = exp_agy / "brain"
+    exp_cli_brain = exp_gemini / "antigravity-cli" / "brain"
+    exp_brain.mkdir(parents=True)
+    exp_cli_brain.mkdir(parents=True)
+    monkeypatch.setenv("EDGE_ANTIGRAVITY_DIR", str(exp_agy))
+    exp_roots = [r.resolve() for r in session_miner.SessionMiner._resolve_default_roots()]
+    assert exp_roots[0] == exp_brain.resolve()
+    assert exp_cli_brain.resolve() in exp_roots
+    assert exp_roots.index(exp_cli_brain.resolve()) < exp_roots.index(wsl_brain.resolve())
+
+    # 3. GEMINI_BRAIN_ROOT takes top precedence over EDGE_ANTIGRAVITY_DIR
+    override_brain = tmp_path / "override_brain"
+    override_brain.mkdir(parents=True)
+    monkeypatch.setenv("GEMINI_BRAIN_ROOT", str(override_brain))
+    ovr_roots = [r.resolve() for r in session_miner.SessionMiner._resolve_default_roots()]
+    assert ovr_roots[0] == override_brain.resolve()
+
+    # 4. Non-WSL fallback resolves Path.home() antigravity/brain and antigravity-cli/brain
+    _clear_f4_distill_env(monkeypatch)
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: False)
+    linux_roots = [r.resolve() for r in session_miner.SessionMiner._resolve_default_roots()]
+    assert linux_roots[0] == wsl_brain.resolve()
+    assert wsl_cli_brain.resolve() in linux_roots
+    assert win_brain.resolve() not in linux_roots
+    assert win_cli_brain.resolve() not in linux_roots
+
+
+def test_f4_harvester_default_brain_roots_delegates_to_env_get_brain_dir_ssot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools.common import env as env_mod
+    from tools.distill.harvester_discovery import default_brain_roots
+
+    harv_src = _read_text("tools/distill/harvester_discovery.py")
+    assert "GEMINI_BRAIN_ROOT" not in harv_src, (
+        "harvester_discovery.py must delegate GEMINI_BRAIN_ROOT precedence to tools.common.env.get_brain_dir()"
+    )
+
+    _clear_f4_distill_env(monkeypatch)
+    wsl_home = tmp_path / "wsl_home"
+    wsl_brain = wsl_home / ".gemini" / "antigravity" / "brain"
+    win_agy = tmp_path / "mnt" / "d" / "Users" / "alice" / ".gemini" / "antigravity"
+    win_brain = win_agy / "brain"
+    explicit_agy = tmp_path / "explicit_agy"
+    explicit_agy_brain = explicit_agy / "brain"
+    explicit_brain = tmp_path / "explicit_brain"
+    for d in (wsl_brain, win_brain, explicit_agy_brain, explicit_brain):
+        d.mkdir(parents=True)
+
+    monkeypatch.setenv("HOME", str(wsl_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: wsl_home))
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: True)
+    monkeypatch.setattr(env_mod, "_windows_host_antigravity_from_userprofile", lambda: win_agy)
+    monkeypatch.setattr(env_mod, "_scan_windows_host_antigravity_dirs", lambda: None)
+
+    # 1. WSL2 puts Windows host brain dir ahead of WSL $HOME
+    roots = [r.resolve() for r in default_brain_roots()]
+    assert roots[0] == win_brain.resolve()
+    assert wsl_brain.resolve() in roots
+
+    # 2. EDGE_ANTIGRAVITY_DIR overrides WSL host detection
+    monkeypatch.setenv("EDGE_ANTIGRAVITY_DIR", str(explicit_agy))
+    assert default_brain_roots()[0].resolve() == explicit_agy_brain.resolve()
+
+    # 3. GEMINI_BRAIN_ROOT takes top precedence via env.get_brain_dir()
+    monkeypatch.setenv("GEMINI_BRAIN_ROOT", str(explicit_brain))
+    assert default_brain_roots()[0].resolve() == explicit_brain.resolve()
+
+    # 4. Non-WSL fallback resolves Path.home() / ".gemini" / "antigravity" / "brain"
+    _clear_f4_distill_env(monkeypatch)
+    monkeypatch.setattr(env_mod, "is_wsl", lambda: False)
+    assert default_brain_roots()[0].resolve() == wsl_brain.resolve()
