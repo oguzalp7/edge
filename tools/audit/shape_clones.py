@@ -271,26 +271,31 @@ def _strip_comments(source: str) -> str:
     return re.sub(r"//[^\n]*", "", without_block)
 
 
+def _normalize_ident_token(tok: str, nxt: str, param_names: Set[str]) -> str:
+    if tok in _BUILTIN_GLOBALS or tok in _TS_KEYWORDS:
+        return tok
+    return f"call:{tok}" if (nxt == "(" and tok not in param_names) else "$ID"
+
+
+def _normalize_fallback_token(tok: str, nxt: str, param_names: Set[str]) -> str:
+    head = tok[0]
+    if head in ("'", '"', "`"):
+        return "$STR"
+    if head.isdigit():
+        return "$NUM"
+    if head == "." and len(tok) > 1:
+        return tok
+    if head.isalpha() or head in ("_", "$"):
+        return _normalize_ident_token(tok, nxt, param_names)
+    return tok
+
+
 def _extract_fallback_shingles(body: str, param_names: Set[str]) -> Tuple[int, frozenset[str]]:
     raw_tokens = _TOKEN_RE.findall(_strip_comments(body))
-    norm_tokens: List[str] = []
-    for idx, tok in enumerate(raw_tokens):
-        if tok[0] in ("'", '"', "`"):
-            norm_tokens.append("$STR")
-        elif tok[0].isdigit():
-            norm_tokens.append("$NUM")
-        elif tok.startswith(".") and len(tok) > 1:
-            norm_tokens.append(tok)
-        elif tok[0].isalpha() or tok[0] in ("_", "$"):
-            nxt = raw_tokens[idx + 1] if idx + 1 < len(raw_tokens) else ""
-            if tok in _BUILTIN_GLOBALS or tok in _TS_KEYWORDS:
-                norm_tokens.append(tok)
-            elif nxt == "(" and tok not in param_names:
-                norm_tokens.append(f"call:{tok}")
-            else:
-                norm_tokens.append("$ID")
-        else:
-            norm_tokens.append(tok)
+    norm_tokens = [
+        _normalize_fallback_token(tok, raw_tokens[idx + 1] if idx + 1 < len(raw_tokens) else "", param_names)
+        for idx, tok in enumerate(raw_tokens)
+    ]
     shingles = frozenset(
         f"{norm_tokens[i]}|{norm_tokens[i + 1]}|{norm_tokens[i + 2]}"
         for i in range(max(0, len(norm_tokens) - 2))
@@ -385,43 +390,50 @@ def _collect_zod_items_fallback(source: str, rel_path: str, items: List[ShapeIte
         items.append(ShapeItem(kind="ZOD_SCHEMA", name=name, file=rel_path, line=start_line, end_line=end_line, fields=fields))
 
 
-def _collect_micro_helpers_fallback(source: str, rel_path: str, items: List[ShapeItem]) -> None:
-    candidates: List[Tuple[str, int, int, str, bool, bool]] = []
-    for m in _FUNC_DECL_RE.finditer(source):
-        candidates.append((m.group(3), m.start(3), m.end() - 1, m.group(4), bool(m.group(1)), bool(m.group(2))))
-    for m in _ARROW_DECL_RE.finditer(source):
-        candidates.append((m.group(2), m.start(2), m.end() - 1, m.group(4), bool(m.group(1)), bool(m.group(3))))
+def _build_micro_helper_item(
+    source: str,
+    rel_path: str,
+    fn_name: str,
+    name_pos: int,
+    open_idx: int,
+    params_raw: str,
+    is_export: bool,
+    is_async: bool,
+) -> Optional[ShapeItem]:
+    if (rel_path.endswith(".tsx") and fn_name[:1].isupper()) or _is_thin_action_shell(rel_path, fn_name, is_export, is_async):
+        return None
+    close_idx = _find_matching_brace(source, open_idx)
+    if close_idx == -1:
+        return None
+    start_line = _offset_to_line(source, name_pos)
+    end_line = _offset_to_line(source, close_idx)
+    if not (3 <= end_line - start_line + 1 <= 28):
+        return None
+    token_count, shingles = _extract_fallback_shingles(
+        source[open_idx + 1:close_idx],
+        _extract_param_names(params_raw),
+    )
+    if len(shingles) < 6 or token_count < 12:
+        return None
+    return ShapeItem(
+        kind="MICRO_HELPER", name=fn_name, file=rel_path,
+        line=start_line, end_line=end_line, shingles=shingles, token_count=token_count,
+    )
 
-    for fn_name, name_pos, open_idx, params_raw, is_export, is_async in candidates:
-        if rel_path.endswith(".tsx") and fn_name[:1].isupper():
-            continue
-        if _is_thin_action_shell(rel_path, fn_name, is_export, is_async):
-            continue
-        close_idx = _find_matching_brace(source, open_idx)
-        if close_idx == -1:
-            continue
-        start_line = _offset_to_line(source, name_pos)
-        end_line = _offset_to_line(source, close_idx)
-        line_count = end_line - start_line + 1
-        if line_count < 3 or line_count > 28:
-            continue
-        token_count, shingles = _extract_fallback_shingles(
-            source[open_idx + 1:close_idx],
-            _extract_param_names(params_raw),
-        )
-        if len(shingles) < 6 or token_count < 12:
-            continue
-        items.append(
-            ShapeItem(
-                kind="MICRO_HELPER",
-                name=fn_name,
-                file=rel_path,
-                line=start_line,
-                end_line=end_line,
-                shingles=shingles,
-                token_count=token_count,
-            )
-        )
+
+def _collect_micro_helpers_fallback(source: str, rel_path: str, items: List[ShapeItem]) -> None:
+    candidates: List[Tuple[str, int, int, str, bool, bool]] = [
+        (m.group(3), m.start(3), m.end() - 1, m.group(4), bool(m.group(1)), bool(m.group(2)))
+        for m in _FUNC_DECL_RE.finditer(source)
+    ]
+    candidates.extend(
+        (m.group(2), m.start(2), m.end() - 1, m.group(4), bool(m.group(1)), bool(m.group(3)))
+        for m in _ARROW_DECL_RE.finditer(source)
+    )
+    for spec in candidates:
+        item = _build_micro_helper_item(source, rel_path, *spec)
+        if item is not None:
+            items.append(item)
 
 
 def _attach_allow_reasons(items: List[ShapeItem], lines_by_file: Dict[str, List[str]]) -> List[ShapeItem]:
@@ -504,6 +516,20 @@ def _passes_diff_scope(
     return left_ok or right_ok
 
 
+def _bfs_shape_component(start: str, adj: Dict[str, Set[str]], visited: Set[str]) -> List[str]:
+    comp: List[str] = []
+    queue = [start]
+    visited.add(start)
+    while queue:
+        curr = queue.pop(0)
+        comp.append(curr)
+        for nb in adj.get(curr, set()):
+            if nb not in visited:
+                visited.add(nb)
+                queue.append(nb)
+    return sorted(comp)
+
+
 def _build_clusters(findings: Sequence[ShapeCloneFinding]) -> List[Dict[str, Any]]:
     if not findings:
         return []
@@ -522,28 +548,11 @@ def _build_clusters(findings: Sequence[ShapeCloneFinding]) -> List[Dict[str, Any
     for start in sorted(adj.keys()):
         if start in visited:
             continue
-        comp: List[str] = []
-        queue = [start]
-        visited.add(start)
-        while queue:
-            curr = queue.pop(0)
-            comp.append(curr)
-            for nb in adj.get(curr, set()):
-                if nb not in visited:
-                    visited.add(nb)
-                    queue.append(nb)
-        comp.sort()
-        max_score = max(
-            (scores[(min(a, b), max(a, b))] for a, b in itertools.combinations(comp, 2) if (min(a, b), max(a, b)) in scores),
-            default=0.0,
-        )
+        comp = _bfs_shape_component(start, adj, visited)
+        pair_keys = ((min(a, b), max(a, b)) for a, b in itertools.combinations(comp, 2))
+        max_score = max((scores[k] for k in pair_keys if k in scores), default=0.0)
         cid = f"SHAPE-{hashlib.sha256('|'.join(comp).encode('utf-8')).hexdigest()[:8]}"
-        clusters.append({
-            "cluster_id": cid,
-            "size": len(comp),
-            "max_score": round(max_score, 4),
-            "members": comp,
-        })
+        clusters.append({"cluster_id": cid, "size": len(comp), "max_score": round(max_score, 4), "members": comp})
     clusters.sort(key=lambda c: (-c["size"], -c["max_score"], c["cluster_id"]))
     return clusters
 
@@ -570,21 +579,9 @@ class ShapeCloneScanner:
             target_path / "node_modules" / "typescript"
         ).is_dir()
 
-    def _extract_with_ts_ast(self, root_dir: Path, target_path: Path) -> Optional[Tuple[int, Dict[str, Set[str]], List[ShapeItem]]]:
-        env = os.environ.copy()
-        if self.include_tests:
-            env["EDGE_SHAPE_INCLUDE_TESTS"] = "1"
-        proc = subprocess.run(
-            ["node", str(_EXTRACTOR_SCRIPT), str(root_dir), str(target_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            env=env,
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return None
+    def _parse_ts_ast_payload(self, stdout: str) -> Optional[Tuple[int, Dict[str, Set[str]], List[ShapeItem]]]:
         try:
-            payload = json.loads(proc.stdout)
+            payload = json.loads(stdout)
         except json.JSONDecodeError:
             return None
         imports_by_file: Dict[str, Set[str]] = {
@@ -593,34 +590,47 @@ class ShapeCloneScanner:
         }
         items = [
             ShapeItem(
-                kind=raw["kind"],
-                name=raw["name"],
-                file=_norm_rel(raw["file"]),
-                line=int(raw["line"]),
-                end_line=int(raw.get("endLine", raw["line"])),
-                fields=dict(raw.get("fields") or {}),
-                shingles=frozenset(raw.get("shingles") or []),
+                kind=raw["kind"], name=raw["name"], file=_norm_rel(raw["file"]),
+                line=int(raw["line"]), end_line=int(raw.get("endLine", raw["line"])),
+                fields=dict(raw.get("fields") or {}), shingles=frozenset(raw.get("shingles") or []),
                 token_count=int(raw.get("tokenCount") or 0),
             )
             for raw in payload.get("items", [])
         ]
         return len(imports_by_file), imports_by_file, items
 
+    def _extract_with_ts_ast(self, root_dir: Path, target_path: Path) -> Optional[Tuple[int, Dict[str, Set[str]], List[ShapeItem]]]:
+        env = os.environ.copy()
+        if self.include_tests:
+            env["EDGE_SHAPE_INCLUDE_TESTS"] = "1"
+        proc = subprocess.run(
+            ["node", str(_EXTRACTOR_SCRIPT), str(root_dir), str(target_path)],
+            capture_output=True, text=True, check=False, env=env,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        return self._parse_ts_ast_payload(proc.stdout)
+
+    def _is_ts_source_file(self, filename: str) -> bool:
+        return filename.endswith((".ts", ".tsx")) and not filename.endswith(".d.ts")
+
+    def _eligible_fallback_file(self, root_dir: Path, path: Path) -> bool:
+        if not self._is_ts_source_file(path.name):
+            return False
+        return self.include_tests or not _is_test_path(_safe_rel(root_dir, path))
+
     def _collect_fallback_files(self, root_dir: Path, target_path: Path) -> List[Path]:
         if target_path.is_file():
-            return [target_path] if target_path.name.endswith((".ts", ".tsx")) and not target_path.name.endswith(".d.ts") else []
+            return [target_path] if self._is_ts_source_file(target_path.name) else []
         if not target_path.exists():
             return []
         files: List[Path] = []
         for dirpath, dirnames, filenames in os.walk(target_path):
             dirnames[:] = sorted(d for d in dirnames if d not in self.exclude_dirs and not d.startswith("."))
             for fn in sorted(filenames):
-                if not fn.endswith((".ts", ".tsx")) or fn.endswith(".d.ts"):
-                    continue
-                full = Path(dirpath) / fn
-                rel = _safe_rel(root_dir, full)
-                if self.include_tests or not _is_test_path(rel):
-                    files.append(full)
+                fp = Path(dirpath) / fn
+                if self._eligible_fallback_file(root_dir, fp):
+                    files.append(fp)
         return sorted(files)
 
     def _extract_with_fallback(self, root_dir: Path, target_path: Path) -> Tuple[int, Dict[str, Set[str]], List[ShapeItem]]:
@@ -643,6 +653,33 @@ class ShapeCloneScanner:
                 out[rel] = fp.read_text(encoding="utf-8", errors="replace").splitlines()
         return out
 
+    def _record_shape_pair(
+        self,
+        left: ShapeItem,
+        right: ShapeItem,
+        rule_id: str,
+        imports_by_file: Dict[str, Set[str]],
+        blocking: List[ShapeCloneFinding],
+        advisory: List[ShapeCloneFinding],
+    ) -> None:
+        overlap = _shape_overlap(left, right, min_jaccard=0.70)
+        if overlap is None:
+            return
+        score, shared_keys = overlap
+        is_advisory = (
+            rule_id == RULE_UI_PROPS_CLONE
+            and left.file != right.file
+            and _is_direct_import_edge(left.file, right.file, imports_by_file)
+        )
+        finding = ShapeCloneFinding(
+            rule_id=rule_id, score=score,
+            left_symbol=left.name, left_file=left.file, left_line=left.line, left_end_line=left.end_line,
+            right_symbol=right.name, right_file=right.file, right_line=right.line, right_end_line=right.end_line,
+            shared_keys=shared_keys, suggested_fix=_suggested_fix_for_rule(rule_id, left, right),
+            advisory=is_advisory, same_file=(left.file == right.file),
+        )
+        (advisory if is_advisory else blocking).append(finding)
+
     def _compare_shape_lists(
         self,
         list_a: Sequence[ShapeItem],
@@ -660,34 +697,17 @@ class ShapeCloneScanner:
             for right in list_b[start_j:]:
                 if left.allow_reason or right.allow_reason:
                     continue
-                if not _passes_diff_scope(left, right, scoped_set, added_lines_by_file):
-                    continue
-                overlap = _shape_overlap(left, right, min_jaccard=0.70)
-                if overlap is None:
-                    continue
-                score, shared_keys = overlap
-                is_advisory = (
-                    rule_id == RULE_UI_PROPS_CLONE
-                    and left.file != right.file
-                    and _is_direct_import_edge(left.file, right.file, imports_by_file)
-                )
-                finding = ShapeCloneFinding(
-                    rule_id=rule_id,
-                    score=score,
-                    left_symbol=left.name,
-                    left_file=left.file,
-                    left_line=left.line,
-                    left_end_line=left.end_line,
-                    right_symbol=right.name,
-                    right_file=right.file,
-                    right_line=right.line,
-                    right_end_line=right.end_line,
-                    shared_keys=shared_keys,
-                    suggested_fix=_suggested_fix_for_rule(rule_id, left, right),
-                    advisory=is_advisory,
-                    same_file=(left.file == right.file),
-                )
-                (advisory if is_advisory else blocking).append(finding)
+                if _passes_diff_scope(left, right, scoped_set, added_lines_by_file):
+                    self._record_shape_pair(left, right, rule_id, imports_by_file, blocking, advisory)
+
+    def _micro_pair_score(self, left: ShapeItem, right: ShapeItem) -> Optional[float]:
+        same_file = left.file == right.file
+        min_score = 0.75 if same_file else 0.80
+        min_inter = 6 if same_file else 10
+        if not same_file and min(len(left.shingles), len(right.shingles)) < 10:
+            return None
+        score = jaccard_similarity(left.shingles, right.shingles)
+        return score if (score >= min_score and len(left.shingles & right.shingles) >= min_inter) else None
 
     def _compare_micro_helpers(
         self,
@@ -697,36 +717,32 @@ class ShapeCloneScanner:
         blocking: List[ShapeCloneFinding],
     ) -> None:
         for left, right in itertools.combinations(helpers, 2):
-            if left.allow_reason or right.allow_reason:
+            if left.allow_reason or right.allow_reason or not _passes_diff_scope(left, right, scoped_set, added_lines_by_file):
                 continue
-            if not _passes_diff_scope(left, right, scoped_set, added_lines_by_file):
+            score = self._micro_pair_score(left, right)
+            if score is None:
                 continue
-            same_file = left.file == right.file
-            min_score = 0.75 if same_file else 0.80
-            min_inter = 6 if same_file else 10
-            if not same_file and (len(left.shingles) < 10 or len(right.shingles) < 10):
-                continue
-            score = jaccard_similarity(left.shingles, right.shingles)
-            if score < min_score or len(left.shingles & right.shingles) < min_inter:
-                continue
-            blocking.append(
-                ShapeCloneFinding(
-                    rule_id=RULE_MICRO_CLONE,
-                    score=score,
-                    left_symbol=left.name,
-                    left_file=left.file,
-                    left_line=left.line,
-                    left_end_line=left.end_line,
-                    right_symbol=right.name,
-                    right_file=right.file,
-                    right_line=right.line,
-                    right_end_line=right.end_line,
-                    shared_keys=(),
-                    suggested_fix=_suggested_fix_for_rule(RULE_MICRO_CLONE, left, right),
-                    advisory=False,
-                    same_file=same_file,
-                )
-            )
+            blocking.append(ShapeCloneFinding(
+                rule_id=RULE_MICRO_CLONE, score=score,
+                left_symbol=left.name, left_file=left.file, left_line=left.line, left_end_line=left.end_line,
+                right_symbol=right.name, right_file=right.file, right_line=right.line, right_end_line=right.end_line,
+                shared_keys=(), suggested_fix=_suggested_fix_for_rule(RULE_MICRO_CLONE, left, right),
+                advisory=False, same_file=(left.file == right.file),
+            ))
+
+    def _extract_items(self, root_dir: Path, resolved_target: Path) -> Tuple[str, int, Dict[str, Set[str]], List[ShapeItem]]:
+        if self._can_use_ts_ast(root_dir, resolved_target):
+            extracted = self._extract_with_ts_ast(root_dir, resolved_target)
+            if extracted is not None:
+                return "ts-ast", *extracted
+        return "python-fallback", *self._extract_with_fallback(root_dir, resolved_target)
+
+    def _partition_items(self, items: Sequence[ShapeItem]) -> Dict[str, List[ShapeItem]]:
+        buckets: Dict[str, List[ShapeItem]] = {"DOMAIN_TYPE": [], "UI_PROPS": [], "ZOD_SCHEMA": [], "MICRO_HELPER": []}
+        for item in items:
+            if item.kind in buckets:
+                buckets[item.kind].append(item)
+        return buckets
 
     def scan(
         self,
@@ -737,57 +753,34 @@ class ShapeCloneScanner:
         """Scan `target_path` for TS shape, Zod, UI props, and micro-helper clones."""
         resolved_target = Path(target_path).resolve()
         root_dir = _resolve_project_root(resolved_target)
-        extractor_mode = "python-fallback"
-        extracted: Optional[Tuple[int, Dict[str, Set[str]], List[ShapeItem]]] = None
-
-        if self._can_use_ts_ast(root_dir, resolved_target):
-            extracted = self._extract_with_ts_ast(root_dir, resolved_target)
-            if extracted is not None:
-                extractor_mode = "ts-ast"
-
-        if extracted is None:
-            extracted = self._extract_with_fallback(root_dir, resolved_target)
-
-        files_scanned, imports_by_file, raw_items = extracted
+        extractor_mode, files_scanned, imports_by_file, raw_items = self._extract_items(root_dir, resolved_target)
         lines_by_file = self._load_lines(root_dir, (item.file for item in raw_items))
-        items = _attach_allow_reasons(raw_items, lines_by_file)
-
-        domain_types = [i for i in items if i.kind == "DOMAIN_TYPE"]
-        ui_props = [i for i in items if i.kind == "UI_PROPS"]
-        zod_schemas = [i for i in items if i.kind == "ZOD_SCHEMA"]
-        micro_helpers = [i for i in items if i.kind == "MICRO_HELPER"]
+        buckets = self._partition_items(_attach_allow_reasons(raw_items, lines_by_file))
 
         scoped_set = {_norm_rel(p) for p in scoped_files} if scoped_files is not None else None
-        norm_added = (
-            {_norm_rel(k): set(v) for k, v in added_lines_by_file.items()}
-            if added_lines_by_file is not None
-            else None
-        )
+        norm_added = {_norm_rel(k): set(v) for k, v in added_lines_by_file.items()} if added_lines_by_file is not None else None
 
         blocking: List[ShapeCloneFinding] = []
         advisory: List[ShapeCloneFinding] = []
-        self._compare_shape_lists(zod_schemas, domain_types, False, RULE_ZOD_INTERFACE_DUP, imports_by_file, scoped_set, norm_added, blocking, advisory)
-        self._compare_shape_lists(zod_schemas, zod_schemas, True, RULE_ZOD_CLONE, imports_by_file, scoped_set, norm_added, blocking, advisory)
-        self._compare_shape_lists(domain_types, domain_types, True, RULE_SIBLING_TYPE, imports_by_file, scoped_set, norm_added, blocking, advisory)
-        self._compare_shape_lists(ui_props, ui_props, True, RULE_UI_PROPS_CLONE, imports_by_file, scoped_set, norm_added, blocking, advisory)
-        self._compare_micro_helpers(micro_helpers, scoped_set, norm_added, blocking)
+        self._compare_shape_lists(buckets["ZOD_SCHEMA"], buckets["DOMAIN_TYPE"], False, RULE_ZOD_INTERFACE_DUP, imports_by_file, scoped_set, norm_added, blocking, advisory)
+        self._compare_shape_lists(buckets["ZOD_SCHEMA"], buckets["ZOD_SCHEMA"], True, RULE_ZOD_CLONE, imports_by_file, scoped_set, norm_added, blocking, advisory)
+        self._compare_shape_lists(buckets["DOMAIN_TYPE"], buckets["DOMAIN_TYPE"], True, RULE_SIBLING_TYPE, imports_by_file, scoped_set, norm_added, blocking, advisory)
+        self._compare_shape_lists(buckets["UI_PROPS"], buckets["UI_PROPS"], True, RULE_UI_PROPS_CLONE, imports_by_file, scoped_set, norm_added, blocking, advisory)
+        self._compare_micro_helpers(buckets["MICRO_HELPER"], scoped_set, norm_added, blocking)
 
-        blocking.sort(key=lambda f: (-f.score, f.rule_id, f.left_file, f.left_line, f.right_file, f.right_line))
-        advisory.sort(key=lambda f: (-f.score, f.rule_id, f.left_file, f.left_line, f.right_file, f.right_line))
+        sort_key = lambda f: (-f.score, f.rule_id, f.left_file, f.left_line, f.right_file, f.right_line)
+        blocking.sort(key=sort_key)
+        advisory.sort(key=sort_key)
 
         return ShapeCloneReport(
-            target_path=str(target_path),
-            extractor_mode=extractor_mode,
-            files_scanned=files_scanned,
+            target_path=str(target_path), extractor_mode=extractor_mode, files_scanned=files_scanned,
             inventory_counts={
-                "domain_types": len(domain_types),
-                "ui_props": len(ui_props),
-                "zod_schemas": len(zod_schemas),
-                "micro_helpers": len(micro_helpers),
+                "domain_types": len(buckets["DOMAIN_TYPE"]),
+                "ui_props": len(buckets["UI_PROPS"]),
+                "zod_schemas": len(buckets["ZOD_SCHEMA"]),
+                "micro_helpers": len(buckets["MICRO_HELPER"]),
             },
-            findings=blocking,
-            advisory_findings=advisory,
-            clusters=_build_clusters(blocking),
+            findings=blocking, advisory_findings=advisory, clusters=_build_clusters(blocking),
         )
 
 
