@@ -8,6 +8,7 @@ import re
 import tempfile
 from typing import Any, Optional, Tuple
 
+from tools.common.env import get_antigravity_data_dir
 from tools.distill.models import DistillWatermarkState
 
 TIMESTAMP_LINE_PATTERN = re.compile(r"^(?:Created|Completed)\s+At:\s*.*$", re.MULTILINE | re.IGNORECASE)
@@ -186,19 +187,21 @@ def _resolve_agent_rubric_path(root: Path, role: str) -> Path:
     return underscore_path if underscore_path.is_file() else hyphen_path
 
 
+def _resolve_antigravity_file(env_var: str, filename: str) -> Path:
+    env_path = os.environ.get(env_var)
+    return Path(env_path).resolve() if env_path else (get_antigravity_data_dir() / filename).resolve()
+
+
 def _default_state_path() -> Path:
-    env_path = os.environ.get("EDGE_DISTILL_STATE_FILE")
-    return Path(env_path).resolve() if env_path else (Path.home() / ".gemini" / "antigravity" / "edge_distill_state.json").resolve()
+    return _resolve_antigravity_file("EDGE_DISTILL_STATE_FILE", "edge_distill_state.json")
 
 
 def _default_factory_inbox_path() -> Path:
-    env_path = os.environ.get("EDGE_DISTILL_FACTORY_INBOX_FILE")
-    return Path(env_path).resolve() if env_path else (Path.home() / ".gemini" / "antigravity" / "edge_factory_inbox.json").resolve()
+    return _resolve_antigravity_file("EDGE_DISTILL_FACTORY_INBOX_FILE", "edge_factory_inbox.json")
 
 
 def _default_candidates_path() -> Path:
-    env_path = os.environ.get("EDGE_DISTILL_CANDIDATES_FILE")
-    return Path(env_path).resolve() if env_path else (Path.home() / ".gemini" / "antigravity" / "edge_distill_candidates.json").resolve()
+    return _resolve_antigravity_file("EDGE_DISTILL_CANDIDATES_FILE", "edge_distill_candidates.json")
 
 
 def _save_json_atomic(target_path: Path, data: Any) -> None:

@@ -3,7 +3,6 @@ Transcript discovery, parent-child station linking, and session filtering helper
 """
 
 import json
-import os
 import re
 import time
 from pathlib import Path
@@ -23,14 +22,10 @@ from tools.distill.harvester_signals import _gather_subsequent_result_list
 def default_brain_roots() -> List[Path]:
     from tools.common.env import get_brain_dir
 
-    home = Path.home()
     candidates = [
         get_brain_dir(),
-        home / ".gemini" / "antigravity" / "brain",
+        Path.home() / ".gemini" / "antigravity" / "brain",
     ]
-    env_root = os.environ.get("GEMINI_BRAIN_ROOT")
-    if env_root:
-        candidates.insert(0, Path(env_root))
     roots: List[Path] = []
     for c in candidates:
         if c.exists() and c not in roots:

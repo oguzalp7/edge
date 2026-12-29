@@ -61,10 +61,11 @@ class SessionMiner:
 
     @staticmethod
     def _resolve_default_roots() -> List[Path]:
-        from tools.common.env import get_brain_dir
+        from tools.common.env import get_antigravity_data_dir, get_brain_dir
 
         candidates = [
             get_brain_dir(),
+            get_antigravity_data_dir().parent / "antigravity-cli" / "brain",
             Path.home() / ".gemini" / "antigravity" / "brain",
             Path.home() / ".gemini" / "antigravity-cli" / "brain",
             *(Path(r).expanduser() for r in DEFAULT_BRAIN_ROOTS),
