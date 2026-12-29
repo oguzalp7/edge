@@ -184,47 +184,41 @@ def _safe_rel(root_dir: Path, path: Path) -> str:
         return path.as_posix()
 
 
+def _skip_string_literal(source: str, idx: int, quote: str) -> int:
+    idx += 1
+    length = len(source)
+    while idx < length:
+        if source[idx] == "\\":
+            idx += 2
+            continue
+        if source[idx] == quote:
+            return idx + 1
+        idx += 1
+    return length
+
+
+def _skip_comment(source: str, idx: int) -> Optional[int]:
+    if source.startswith("//", idx):
+        nl = source.find("\n", idx + 2)
+        return len(source) if nl == -1 else nl + 1
+    if source.startswith("/*", idx):
+        end = source.find("*/", idx + 2)
+        return len(source) if end == -1 else end + 2
+    return None
+
+
 def _find_matching_brace(source: str, open_idx: int) -> int:
     depth = 0
-    in_str: Optional[str] = None
-    in_line_comment = False
-    in_block_comment = False
     idx = open_idx
     length = len(source)
     while idx < length:
+        comment_end = _skip_comment(source, idx)
+        if comment_end is not None:
+            idx = comment_end
+            continue
         ch = source[idx]
-        nxt = source[idx + 1] if idx + 1 < length else ""
-        if in_line_comment:
-            if ch == "\n":
-                in_line_comment = False
-            idx += 1
-            continue
-        if in_block_comment:
-            if ch == "*" and nxt == "/":
-                in_block_comment = False
-                idx += 2
-                continue
-            idx += 1
-            continue
-        if in_str is not None:
-            if ch == "\\":
-                idx += 2
-                continue
-            if ch == in_str:
-                in_str = None
-            idx += 1
-            continue
-        if ch == "/" and nxt == "/":
-            in_line_comment = True
-            idx += 2
-            continue
-        if ch == "/" and nxt == "*":
-            in_block_comment = True
-            idx += 2
-            continue
         if ch in ("'", '"', "`"):
-            in_str = ch
-            idx += 1
+            idx = _skip_string_literal(source, idx, ch)
             continue
         if ch == "{":
             depth += 1
