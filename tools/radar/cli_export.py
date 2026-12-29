@@ -19,9 +19,21 @@ def _derive_item_slug(item: Any) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", raw).strip("-")
 
 
+_SHAPE_CLONE_RULES = frozenset({
+    "RULE-TS-ZOD-INTERFACE-DUP",
+    "RULE-TS-ZOD-CLONE",
+    "RULE-TS-SIBLING-TYPE",
+    "RULE-TS-UI-PROPS-CLONE",
+    "RULE-TS-MICRO-CLONE",
+    "RULE-TS-SHAPE-CLONE",
+})
+
+
 def _derive_metric_targets(item: Any) -> Dict[str, int]:
     details = item.details if isinstance(item.details, dict) else {}
     rule_upper = (item.rule_id or "").upper()
+    if rule_upper in _SHAPE_CLONE_RULES:
+        return {"shape_clones": 0}
     if "db_leaks" in details or "DB-LEAK" in rule_upper or "SQL" in rule_upper:
         return {"db_leaks": 0}
     if "max_cc" in details or "CC" in rule_upper or "COMPLEXITY" in rule_upper:

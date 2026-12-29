@@ -7,7 +7,7 @@ from tools.audit.scanner import FileScanner
 from tools.audit.ts_discipline import TsDisciplineAuditor
 from tools.rules import SQL_LEAK_PATTERN
 from .models import FindingSeverity, FindingStatus, LedgerItem, Track
-from .scanner_rules import scan_dryer_clones, scan_function_metrics, scan_ts_and_seam
+from .scanner_rules import scan_dryer_clones, scan_function_metrics, scan_shape_clones, scan_ts_and_seam
 
 
 def _load_lcov(repo_path: Path) -> Dict[str, Any]:
@@ -94,4 +94,6 @@ def scan_core_findings(repo_path: Path, file_paths: Optional[List[str]] = None) 
         scan_function_metrics(fmetric, rel, _resolve_file_lcov(lcov_records, repo_path, fmetric, rel), findings)
         scan_ts_and_seam(fmetric, rel, ts_auditor, check_ts, findings)
     scan_dryer_clones(target_dir, file_paths, findings)
+    if check_ts:
+        scan_shape_clones(target_dir, normalized_files, findings)
     return findings
