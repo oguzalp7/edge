@@ -123,7 +123,7 @@ def register_worktree_slice_parsers(subparsers: Any) -> None:
     p_start.add_argument("--track", default="feature", choices=["feature", "core", "ui"], help="Slice track")
     p_start.add_argument("--target-file", default="", help="Primary target file (optional)")
     p_start.add_argument("--domain", default="", help="Domain module")
-    p_start.add_argument("--test-cmd", default="npm run test:unit", help="Test seam command")
+    p_start.add_argument("--test-cmd", default=None, help="Test seam command")
     p_start.add_argument("--allow-migration", action="store_true", default=None, help="Allow schema migrations")
     p_start.add_argument("--expected-files", help="Comma-separated expected files")
     p_start.add_argument("--spec", help="Path to specification document")

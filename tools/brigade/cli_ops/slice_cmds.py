@@ -47,7 +47,7 @@ def cmd_start_slice(args: argparse.Namespace) -> int:
     raw_allow_mig = getattr(args, "allow_migration", None)
     ok, ticket, msg = fsm.start_slice(
         name=args.name, track=track, target_file=getattr(args, "target_file", ""),
-        domain=getattr(args, "domain", ""), test_seam_command=getattr(args, "test_cmd", "npm run test:unit"),
+        domain=getattr(args, "domain", ""), test_seam_command=getattr(args, "test_cmd", None),
         allow_schema_migration=(track == "feature") if raw_allow_mig is None else bool(raw_allow_mig),
         auto_lease_worktree=True, expected_files=expected_files, spec_path=getattr(args, "spec", None),
         lavish_path=getattr(args, "lavish", None), require_qa=getattr(args, "require_qa", None),

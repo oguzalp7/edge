@@ -7,6 +7,34 @@ GOLDEN_JOURNEY_RULE = "append-to-existing-golden-journey"
 
 _UI_SUFFIXES: Tuple[str, ...] = (".tsx", ".jsx", ".css", ".scss", ".sass", ".less")
 _UI_MARKERS: Tuple[str, ...] = ("components/", "app/", "pages/", "styles/")
+_WEB_DIR_NAMES: Tuple[str, ...] = (
+    "src",
+    "app",
+    "pages",
+    "components",
+    "styles",
+    "db",
+    "drizzle",
+    "prisma",
+    "migrations",
+    "migration",
+)
+_NON_WEB_SUFFIXES: Tuple[str, ...] = (
+    ".py",
+    ".pyi",
+    ".md",
+    ".toml",
+    ".yml",
+    ".yaml",
+    ".txt",
+    ".sh",
+    ".bash",
+    ".ps1",
+    ".psm1",
+    ".cfg",
+    ".ini",
+    ".rst",
+)
 
 _TRIGGER_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     (
@@ -66,6 +94,20 @@ def _is_ui_path(raw_path: str) -> bool:
     return any(marker in norm for marker in _UI_MARKERS)
 
 
+def _is_non_web_path(raw_path: str) -> bool:
+    norm = raw_path.strip().replace("\\", "/").lstrip("./").lower()
+    if not norm or _is_ui_path(norm):
+        return False
+    parts = [part for part in norm.split("/") if part]
+    if any(dir_name in _WEB_DIR_NAMES for dir_name in parts[:-1]):
+        return False
+    return any(norm.endswith(ext) for ext in _NON_WEB_SUFFIXES)
+
+
+def _all_non_web_paths(paths: List[str]) -> bool:
+    return bool(paths) and all(_is_non_web_path(p) for p in paths)
+
+
 def evaluate_e2e_rubric(
     paths: List[str],
     spec_text: str = "",
@@ -73,12 +115,13 @@ def evaluate_e2e_rubric(
     is_live_rca: bool = False,
 ) -> Dict[str, Any]:
     """Evaluate the 6 measurable E2E triggers and return a deterministic JSON-serializable verdict."""
-    haystack = "\n".join([*(p.replace("\\", "/") for p in paths), spec_text or "", diff_text or ""])
-    triggers: List[str] = [
-        name for name, pattern in _TRIGGER_PATTERNS if pattern.search(haystack)
-    ]
-    if is_live_rca and "live_production_rca" not in triggers:
-        triggers.append("live_production_rca")
+    if _all_non_web_paths(paths):
+        triggers: List[str] = ["live_production_rca"] if is_live_rca else []
+    else:
+        haystack = "\n".join([*(p.replace("\\", "/") for p in paths), spec_text or "", diff_text or ""])
+        triggers = [name for name, pattern in _TRIGGER_PATTERNS if pattern.search(haystack)]
+        if is_live_rca and "live_production_rca" not in triggers:
+            triggers.append("live_production_rca")
 
     e2e_required = len(triggers) >= 1
     if e2e_required:
