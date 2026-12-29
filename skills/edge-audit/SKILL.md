@@ -37,10 +37,11 @@ Audits TypeScript unit tests for physical database imports, DDL/DML leakage, unc
 uv run python ~/.gemini/config/plugins/edge/tools/audit/cli.py <target-path> --track tests --format human
 ```
 
-### 4. DRYER Structural AST Clones Track
-Discovers structural AST duplication and equivalent clusters across TypeScript, TSX, JS, and Python:
+### 4. DRYER Structural AST & TypeScript Shape Clones Track
+Discovers structural AST duplication (DRYER) alongside deterministic TypeScript AST Shape clones (`RULE-TS-ZOD-INTERFACE-DUP`, `RULE-TS-ZOD-CLONE`, `RULE-TS-SIBLING-TYPE`, `RULE-TS-UI-PROPS-CLONE`, and `RULE-TS-MICRO-CLONE` covering Zod schemas, domain types, React UI `*Props`, and micro-helpers with pure-Python fallback when `typescript` is absent). Justified wire-contract exceptions require `// edge-allow: sibling-shape <reason>` (empty reasons are rejected):
 ```bash
 uv run python ~/.gemini/config/plugins/edge/tools/audit/cli.py <target-path> --track clones --format human
+uv run python ~/.gemini/config/plugins/edge/tools/audit/cli.py <target-path> --track clones --format toon
 uv run python ~/.gemini/config/plugins/edge/tools/audit/cli.py <target-path> --track clones --format markdown -o clones_report.md
 ```
 

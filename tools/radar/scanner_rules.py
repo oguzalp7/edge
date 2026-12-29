@@ -104,3 +104,39 @@ def scan_dryer_clones(target_dir: Path, file_paths: Optional[List[str]], finding
             ))
     except Exception:
         pass
+
+
+def scan_shape_clones(target_dir: Path, file_paths: Optional[List[str]], findings: List[LedgerItem]) -> None:
+    """Emit blocking TS shape, Zod, UI-props, and micro-helper clone findings from ShapeCloneScanner."""
+    from tools.audit.shape_clones import ShapeCloneScanner
+
+    report = ShapeCloneScanner().scan(target_dir, scoped_files=file_paths)
+    seen = {item.fingerprint for item in findings}
+    for hit in report.findings:
+        rel_left = hit.left_file.replace("\\", "/").lstrip("./")
+        fp = LedgerItem.generate_fingerprint(hit.rule_id, rel_left, hit.left_symbol, f"{hit.right_symbol}:{round(hit.score, 2)}")
+        if fp in seen:
+            continue
+        seen.add(fp)
+        sev = FindingSeverity.CRITICAL.value if hit.score >= 0.90 else FindingSeverity.WARNING.value
+        findings.append(LedgerItem(
+            fingerprint=fp,
+            track=Track.CORE.value,
+            rule_id=hit.rule_id,
+            title=f"Shape Clone ({hit.score * 100:.1f}%): '{hit.left_symbol}' ({rel_left}:{hit.left_line}) <-> '{hit.right_symbol}' ({hit.right_file}:{hit.right_line})",
+            file_path=rel_left,
+            line_number=hit.left_line,
+            symbol=hit.left_symbol,
+            severity=sev,
+            status=FindingStatus.OPEN.value,
+            details={
+                "score": hit.score,
+                "right_file": hit.right_file,
+                "right_symbol": hit.right_symbol,
+                "shared_keys": list(hit.shared_keys),
+                "extractor_mode": report.extractor_mode,
+            },
+            suggested_fix=hit.suggested_fix,
+            first_seen_at="",
+            last_seen_at="",
+        ))

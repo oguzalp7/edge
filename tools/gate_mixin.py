@@ -19,6 +19,7 @@ from tools.gate_git import (
     has_navigation_check_script,
 )
 from tools.gate_sdl import check_differential_mutation_gate
+from tools.gate_shapes import check_shape_clones
 from tools.gate_static import GateResult
 from tools.gate_ts_checks import check_type_escapes, check_verification
 from tools.gate_ui_checks import (
@@ -77,6 +78,12 @@ class GateCheckMethodsMixin:
 
     def check_type_escapes(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
         return check_type_escapes(self.target_repo, self._run_cmd, base_ref=base_ref)
+
+    def check_shape_clones(self, base_ref: str = "HEAD~1") -> GateResult:
+        rel_paths, eff_base, err = self._get_changed_rel_paths(base_ref)
+        if rel_paths is None:
+            return GateResult(1, "Shape Clone Gate", False, f"Git diff failed: {err}")
+        return check_shape_clones(self.target_repo, eff_base, rel_paths)
 
     def check_dual_theme_and_a11y(self, base_ref: Optional[str] = "HEAD~1") -> GateResult:
         return _dual_theme(self.target_repo, self._run_cmd, base_ref=base_ref)
