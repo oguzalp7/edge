@@ -451,3 +451,123 @@ def test_runtime_profile_loader_topological_order_and_upgraded_overlays(tmp_path
         assert check_nx(nx_content), (
             f"Loaded 'nextjs-drizzle-tailwind' overlay for '{role}' missing upgraded clauses"
         )
+
+
+# ============================================================================
+# Slice 7 (#72): TS Sibling Type Duplication & Parameterized Clone Rule
+# ============================================================================
+
+SIBLING_RULE_LINE_RE = re.compile(
+    r"sibling|70\s*%|jaccard|base\s*&\s*delta|parameteri[sz]|clone",
+    re.IGNORECASE,
+)
+
+
+def _extract_sibling_rule_context(text: str) -> str:
+    """Collect lines belonging to the Sibling Type / Parameterized Clone rule."""
+    lines = text.splitlines()
+    selected: list[str] = []
+    in_matching_section = False
+    section_level = 0
+    in_matching_bullet = False
+    bullet_indent = 0
+
+    for line in lines:
+        stripped = line.strip()
+        heading_match = re.match(r"^(#+)\s+", stripped)
+        if heading_match:
+            level = len(heading_match.group(1))
+            if in_matching_section and level <= section_level:
+                in_matching_section = False
+            if SIBLING_RULE_LINE_RE.search(line):
+                in_matching_section = True
+                section_level = level
+                selected.append(line)
+            in_matching_bullet = False
+            continue
+
+        if in_matching_section:
+            selected.append(line)
+            continue
+
+        indent = len(line) - len(line.lstrip())
+        if in_matching_bullet:
+            if stripped and indent > bullet_indent:
+                selected.append(line)
+                continue
+            if stripped:
+                in_matching_bullet = False
+
+        if SIBLING_RULE_LINE_RE.search(line):
+            selected.append(line)
+            if re.match(r"^[-*+]\s+|^\d+\.\s+", stripped):
+                in_matching_bullet = True
+                bullet_indent = indent
+
+    return "\n".join(selected)
+
+
+def test_ts_playbook_sibling_type_and_parameterized_clone_rule() -> None:
+    rel = "profiles/typescript/PLAYBOOK.md"
+    text = _read_utf8(rel)
+    ctx = _extract_sibling_rule_context(text)
+    ctx_low = ctx.lower()
+
+    assert "sibling" in ctx_low, (
+        f"{rel} must define the Sibling Type Duplication & Parameterized Clone rule"
+    )
+    assert re.search(r"70\s*%", ctx), (
+        f"{rel} sibling type rule must specify the 70% overlap threshold (e.g. >=70% / Jaccard)"
+    )
+    assert "interface" in ctx_low or "type" in ctx_low, (
+        f"{rel} sibling rule must cover collapsing sibling interfaces/types"
+    )
+    assert "base & delta" in ctx_low or ("base" in ctx_low and "delta" in ctx_low), (
+        f"{rel} sibling type rule must cover collapsing via Base & Delta"
+    )
+    assert any(tok in ctx for tok in ("Pick", "Omit")) or re.search(r"\bextends\b", ctx_low), (
+        f"{rel} sibling type rule must cover Pick / Omit / extends"
+    )
+    assert re.search(r"parameteri[sz]ed", ctx_low) and any(
+        tok in ctx_low for tok in ("helper", "function")
+    ), (
+        f"{rel} must cover collapsing near-duplicate sibling helpers into a single parameterized helper"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "profiles/typescript/agents/coder.md",
+        "profiles/typescript/agents/surgeon.md",
+        "profiles/typescript/agents/examiner.md",
+    ],
+)
+def test_ts_agent_overlays_sibling_type_and_parameterized_clone_rule(rel: str) -> None:
+    text = _read_utf8(rel)
+    lines = text.splitlines()
+    ctx = _extract_sibling_rule_context(text)
+    ctx_low = ctx.lower()
+
+    assert len(lines) <= PROFILE_OVERLAY_MAX_LINES, (
+        f"{rel} exceeds <= {PROFILE_OVERLAY_MAX_LINES} line budget ({len(lines)})"
+    )
+    assert "sibling" in ctx_low, (
+        f"{rel} must include the sibling type / parameterized clone rule"
+    )
+    assert re.search(r"70\s*%", ctx), (
+        f"{rel} sibling type rule must specify the 70% overlap threshold"
+    )
+    assert (
+        "base & delta" in ctx_low
+        or ("base" in ctx_low and "delta" in ctx_low)
+        or any(tok in ctx for tok in ("Pick", "Omit"))
+        or bool(re.search(r"\bextends\b", ctx_low))
+    ), (
+        f"{rel} sibling type rule must specify Base & Delta / Pick / Omit / extends"
+    )
+    assert re.search(r"parameteri[sz]ed", ctx_low) and any(
+        tok in ctx_low for tok in ("helper", "function")
+    ), (
+        f"{rel} must cover collapsing near-duplicate sibling helpers into a parameterized helper"
+    )
