@@ -4,7 +4,7 @@ Ticket export subcommand implementation for Edge Radar CLI.
 
 import re
 from pathlib import Path
-from typing import Any, Dict, Set
+from typing import Any, Dict, Set, Tuple
 
 from tools.common import normalize_target_path
 from tools.radar.ledger import LedgerEngine
@@ -29,20 +29,26 @@ _SHAPE_CLONE_RULES = frozenset({
 })
 
 
+_METRIC_RULE_PATTERNS: Tuple[Tuple[Tuple[str, ...], Dict[str, int]], ...] = (
+    (("DB-LEAK", "SQL"), {"db_leaks": 0}),
+    (("CC", "COMPLEXITY"), {"max_cc": 10}),
+    (("DUPLICATE", "DRYER"), {"dryer_clones": 0}),
+)
+
+
 def _derive_metric_targets(item: Any) -> Dict[str, int]:
     details = item.details if isinstance(item.details, dict) else {}
     rule_upper = (item.rule_id or "").upper()
     if rule_upper in _SHAPE_CLONE_RULES:
         return {"shape_clones": 0}
-    if "db_leaks" in details or "DB-LEAK" in rule_upper or "SQL" in rule_upper:
+    if "db_leaks" in details:
         return {"db_leaks": 0}
-    if "max_cc" in details or "CC" in rule_upper or "COMPLEXITY" in rule_upper:
+    if "max_cc" in details:
         return {"max_cc": 10}
-    if "DUPLICATE" in rule_upper or "DRYER" in rule_upper:
-        return {"dryer_clones": 0}
-    if rule_upper.startswith("RULE-TS-"):
-        return {"type_score": 90}
-    return {"max_cc": 10}
+    for tokens, target in _METRIC_RULE_PATTERNS:
+        if any(tok in rule_upper for tok in tokens):
+            return dict(target)
+    return {"type_score": 90} if rule_upper.startswith("RULE-TS-") else {"max_cc": 10}
 
 
 def _extract_frontmatter_keys(md_file: Path, existing: Set[str]) -> None:
