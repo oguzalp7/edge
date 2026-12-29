@@ -39,3 +39,17 @@ Bu doküman, otonom ve yarı-otonom refaktör görevlerini icra eden tüm alt-aj
    * Değişiklik bittiğinde `python3 tools/gate.py <repo> --format json` (eksik analizörlerde `null`, asla `0` değil) ve görsel regresyon kontrolleri (UI için `<= 0.15%`) 0 exit code ile geçmelidir.
    * `brigade advance` (`GATE -> REVIEW -> STAGING`) veya `brigade seal-refactor` ile `(commit_sha, changed_files_hash)` bağlı 4-mühürlü `RefactorReceipt` (`.edge/receipts/refactor/<slug>.{json,md}`) üretilir; `examiner_cid != surgeon_cid` nötrlüğü zorunludur.
    * `brigade finish-slice <repo> --pr` One-Way Door tetikleyicilerini (export API kırılması, auth segmentleri, `>15` dosya veya `>500` satır) açık tutar; PR gövdesinde `Closes #<C>` bağlanır ve Two-Way Door auto-merge kuyruklandığında `AWAITING_MERGE` durumuna geçip `brigade confirm-merge <repo>` ile `status:done` + issue close + `IDLE` dönüşü tamamlanır.
+
+---
+
+## 🧩 Recipe 2 Upgrades (Contract-Pinned Refactor)
+
+Refaktör için tek kanonik SSOT bu dosyadır (`rules/playbooks/hillclimb.md` yalnızca tek-metrikli optimizasyon içindir). İlkeler: [`skills/edge-principles/SKILL.md`](../skills/edge-principles/SKILL.md).
+
+- **2-Edit Behavior Pin ([`boundary-and-behavior-tests.md`](../skills/edge-principles/references/boundary-and-behavior-tests.md)):** Karakterizasyon testi davranış bozulduğunda **FAIL**, iç yapı yeniden düzenlenip davranış korunduğunda **PASS** vermelidir.
+- **2-Shape `architect` Sketch:** Sınırlar boyunca iki farklı tasarım şekli çiz; tek durum sahibi (1 owner per state) ve en az çağıran bilgisi (least caller knowledge) ilkesiyle seçim yap.
+- **`subtract-before-you-add` & `migrate-callers-then-delete-legacy-apis`:** İlk adımda ölü kod/tek-çağıranlı sarmalayıcıları sil; tüm çağıranları taşıyıp eski API'yi aynı dalgada kaldır (sıfır uyumluluk shim'i — [`subtract-and-laziness.md`](../skills/edge-principles/references/subtract-and-laziness.md), [`migrate-then-delete.md`](../skills/edge-principles/references/migrate-then-delete.md)).
+- **`build-the-lever`:** 3+ dosyada tekrarlayan mekanik dönüşümde önce 1 birimi elle yap, küçük tekrar çalıştırılabilir script/codemod yaz, birim 1 üzerinde kanıtla ve kalanlara uygula ([`build-the-lever.md`](../skills/edge-principles/references/build-the-lever.md)).
+- **`laziness-protocol`:** Ölçülebilir kazanç veya yapısal sadeleşme sağlamayan spekülatif dokunuşları anında geri al.
+- **Human-Centered Structural Reader-Load:** Duvar saati süresi tahminleri yasaktır; yalnızca **Hop Delta (`<= 0`)** ve **Mutable State Scope Delta (`<= 0`)** (`pure return > local > field > module > global`) ile değerlendir ([`reader-load.md`](../skills/edge-principles/references/reader-load.md)).
+- **Blast-Radius Proof Ladder:** `grep` tek başına yeterli değildir; DB/wire/hydration/tüketici etkilerini incele ve tek kritik güvenlik gerçeğini `>= Level 3–4` kanıtla ([`blast-radius.md`](../skills/edge-principles/references/blast-radius.md)).

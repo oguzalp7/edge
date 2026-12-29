@@ -90,11 +90,19 @@ def cmd_status(args: Any) -> None:
     print("📊 EDGE HEALTH RADAR DASHBOARD")
     print("=" * 70)
     print(f"Last Updated: {meta['updated_at']}")
-    print(f"Overall Health: {meta['overall_health_score']}/100 | Active Open Debt: {meta['total_open_findings']}")
+    print(
+        f"Overall Health: {meta['overall_health_score']}/100 | "
+        f"Active Open Debt: {meta['total_open_findings']} | "
+        f"Debt Points: {meta.get('total_debt_points', 0.0)}"
+    )
     print("-" * 70)
     for ch_name, data in meta.get("channels", {}).items():
         icon = "⚙️ " if ch_name == "core" else "🎨"
-        print(f"{icon} {ch_name.upper()} CHANNEL: Health {data['health_score']}/100 | Open: {data['open']} (Critical: {data['critical']}, Warning: {data['warning']})")
+        print(
+            f"{icon} {ch_name.upper()} CHANNEL: Health {data['health_score']}/100 | "
+            f"Open: {data['open']} (Critical: {data['critical']}, Warning: {data['warning']}) | "
+            f"Debt: {data.get('debt_points', 0.0)} | Resolved: {data.get('resolved_count', 0)}"
+        )
     if meta.get("systemic_macro_patterns"):
         print("\n🔍 RECURRING MACRO PATTERNS (Candidates for new Gate rules):")
         for p in meta["systemic_macro_patterns"]:

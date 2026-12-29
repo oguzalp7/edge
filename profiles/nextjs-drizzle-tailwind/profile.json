@@ -20,7 +20,7 @@
     "source_roots": ["src/", "app/", "lib/", "db/"],
     "action_globs": ["src/actions/**", "app/actions/**", "*/actions/*.ts*"],
     "schema_globs": ["src/db/schema/*"],
-    "migration_globs": ["drizzle/*"],
+    "migration_globs": ["drizzle/*", "src/db/migrations/*"],
     "ui_globs": ["src/components/**/*.tsx", "src/app/**/*.tsx", "app/**/*.tsx"],
     "test_globs": ["tests/**", "**/*.test.ts*", "**/*.spec.ts*"]
   },

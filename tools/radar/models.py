@@ -63,13 +63,15 @@ class ChannelSummary:
     warning_count: int
     advisory_count: int
     resolved_count: int
+    debt_points: float = 0.0
     macro_patterns: List[str] = field(default_factory=list)
     items: List[LedgerItem] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "track": self.track,
-            "health_score": round(self.health_score, 1),
+            "health_score": round(self.health_score, 2),
+            "debt_points": round(self.debt_points, 1),
             "total_open": self.total_open,
             "critical_count": self.critical_count,
             "warning_count": self.warning_count,

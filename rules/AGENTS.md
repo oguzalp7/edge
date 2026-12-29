@@ -36,6 +36,7 @@ Evrensel araç hiyerarşisi, izolasyon ve standart protokolü (tüm çalışma a
 ## 📚 3. Playbook Routing
 - Ontoloji: [`rules/context-system.md`](rules/context-system.md) | Refaktör: [`rules/refactor.md`](rules/refactor.md) | Feature: [`rules/feature.md`](rules/feature.md)
 - Oturum: [`rules/playbooks/pause-safely.md`](rules/playbooks/pause-safely.md) | [`rules/playbooks/session-pickup.md`](rules/playbooks/session-pickup.md) | [`rules/playbooks/swarm-vs-brigade.md`](rules/playbooks/swarm-vs-brigade.md)
+- Hillclimb: [`rules/playbooks/hillclimb.md`](rules/playbooks/hillclimb.md) | İlkeler: [`skills/edge-principles/SKILL.md`](skills/edge-principles/SKILL.md)
 - Yerel İstasyon Katmanı: Varsa `.edge/stations/<role>.md` okunur (`/edge-distill` ile damıtılır).
 
 ---

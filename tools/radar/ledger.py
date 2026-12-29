@@ -1,6 +1,7 @@
 import json
+import math
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Set
 from datetime import datetime, timezone
 from collections import defaultdict
 
@@ -60,13 +61,8 @@ class LedgerEngine:
                 item.last_seen_at = now_iso
                 existing_items[fp] = item
 
-        # Auto-resolve items whose files were scanned but no longer trigger the rule
-        if scanned_files:
-            scanned_set = set(scanned_files)
-            for fp, item in existing_items.items():
-                if item.file_path in scanned_set and fp not in detected_fps and item.status == FindingStatus.OPEN:
-                    item.status = FindingStatus.RESOLVED
-                    item.resolved_at = now_iso
+        # Auto-resolve items in scanned files or pointing to files deleted from disk
+        self._auto_resolve_stale(existing_items, detected_fps, scanned_files, now_iso)
 
         all_items = list(existing_items.values())
 
@@ -81,9 +77,9 @@ class LedgerEngine:
         adv_count = sum(1 for i in open_items if i.severity == FindingSeverity.ADVISORY)
         res_count = sum(1 for i in all_items if i.status == FindingStatus.RESOLVED)
 
-        # Health score: 100 - (crit*6 + warn*2.5 + adv*0.5)
-        penalty = (crit_count * 6.0) + (warn_count * 2.5) + (adv_count * 0.5)
-        health_score = max(10.0, min(100.0, 100.0 - penalty))
+        # Smooth exponential debt curve preserves monotonic sensitivity at high debt without a 10.0 floor
+        debt_points = round((crit_count * 6.0) + (warn_count * 2.5) + (adv_count * 0.5), 1)
+        health_score = 100.0 if debt_points <= 0.0 else round(100.0 * math.exp(-debt_points / 200.0), 2)
 
         # Macro pattern detection: group by rule_id
         macro_patterns = self._detect_macro_patterns(open_items)
@@ -96,6 +92,7 @@ class LedgerEngine:
             warning_count=warn_count,
             advisory_count=adv_count,
             resolved_count=res_count,
+            debt_points=debt_points,
             macro_patterns=macro_patterns,
             items=all_items,
         )
@@ -103,6 +100,24 @@ class LedgerEngine:
         # Write channel file
         self._channel_file(track).write_text(json.dumps(summary.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
         return summary
+
+    def _auto_resolve_stale(
+        self,
+        existing_items: Dict[str, LedgerItem],
+        detected_fps: Set[str],
+        scanned_files: Optional[List[str]],
+        now_iso: str,
+    ) -> None:
+        """Resolve open items whose file was scanned cleanly or deleted from disk."""
+        scanned_set = set(scanned_files) if scanned_files else set()
+        for fp, item in existing_items.items():
+            if fp in detected_fps or item.status != FindingStatus.OPEN:
+                continue
+            was_scanned = item.file_path in scanned_set
+            file_deleted = bool(item.file_path) and not (self.repo_path / item.file_path).exists()
+            if was_scanned or file_deleted:
+                item.status = FindingStatus.RESOLVED
+                item.resolved_at = now_iso
 
     def _detect_macro_patterns(self, open_items: List[LedgerItem]) -> List[str]:
         """Detects systemic recurring smells across 3+ files."""
@@ -123,16 +138,20 @@ class LedgerEngine:
         """Generates unified meta.json dashboard across all channels."""
         now_iso = datetime.now(timezone.utc).isoformat()
         total_open = sum(s.total_open for s in summaries.values())
+        total_debt_points = round(sum(s.debt_points for s in summaries.values()), 1)
         avg_health = sum(s.health_score for s in summaries.values()) / max(1, len(summaries))
 
         meta = {
             "updated_at": now_iso,
             "overall_health_score": round(avg_health, 1),
             "total_open_findings": total_open,
+            "total_debt_points": total_debt_points,
             "channels": {
                 k: {
-                    "health_score": round(v.health_score, 1),
+                    "health_score": round(v.health_score, 2),
+                    "debt_points": round(v.debt_points, 1),
                     "open": v.total_open,
+                    "resolved_count": v.resolved_count,
                     "critical": v.critical_count,
                     "warning": v.warning_count,
                     "macro_patterns_count": len(v.macro_patterns),

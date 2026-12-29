@@ -10,6 +10,12 @@ Base TypeScript & Vitest profile (`extends: []`, framework-, ORM-, and CSS-agnos
 - **Zero Type Escapes (`TYPE_ESCAPE_PATTERN`, `TS_EXPLICIT_ANY_PATTERN`):** Forbid `: any`, `<any>`, `as any`, `any[]`, `Array<any>`, `as unknown as <T>`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, and postfix non-null `!`.
 - **Preferred Patterns:** Use `satisfies`, branded domain IDs (`readonly __brand`), schema inference (`z.infer<...>`), and exhaustive `switch` `default:` branches bound to `: never`.
 - **Domain Purity:** Keep `Record<string, unknown>` at external I/O perimeters only; avoid mixed status-boolean optional bags and long positional `*Id: string` signatures.
+- **Constructive Modeling & Simplest Total Type:** Model impossible states out of the type system using the simplest total type — e.g. `[T, ...T[]]` (non-empty tuple) or `{ start, duration }` only where loose `T[]` would force `!` or a cast.
+- **Narrowing Hierarchy & Honest Type Guards:** Narrow in strict order: discriminant `switch` > `in` > `typeof` / `instanceof` > verifying `isX`/`hasX` type guard predicate > `as` (last resort only). A **lying guard** is worse than `as` because it hides unchecked assumptions across every call site. Construct branded types only via verifying guards or Zod `.transform()`, never `as Brand`.
+- **Schema-Derived Types:** Derive shapes from single-source schemas using `Pick`, `Omit`, `Parameters`, `ReturnType`, `Awaited`, `typeof`, and `z.infer<...>`.
+- **Sibling Type Duplication & Parameterized Clones (`>=70%` Jaccard):** Forbid sibling `interface`/`type` declarations or sibling helper functions sharing `>=70%` structural overlap (Jaccard); collapse sibling types via `Base & Delta`, `Pick`, `Omit`, or `extends`, and collapse near-duplicate sibling helpers into a single parameterized helper (e.g., `readProp(obj, key, guard)`).
+- **Boundary Discipline:** Parse and validate once at the perimeter (CLI, HTTP, DB read, webhook); trust validated internal types inside core/lib modules.
+- **2-Edit Behavior-Not-Implementation Litmus Test:** Breaking observable behavior must make tests **FAIL**; refactoring internals while preserving behavior must keep tests **PASS**.
 
 ## 3. Production Hygiene & Test Isolation (`edge-tests-audit-typescript`)
 - **No Shipped `console.log` (`TS_CONSOLE_LOG_PATTERN`):** Remove debug `console.log(...)` calls from production `src/` files; use structured logging or explicit return values.

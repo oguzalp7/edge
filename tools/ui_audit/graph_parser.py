@@ -4,12 +4,15 @@ from pathlib import Path
 import re
 from typing import List, Optional
 
-from .models import ComponentImport
+from .models import ComponentImport, ComponentReexport
 
 _NAMED_EXPORT_RE = re.compile(r"export\s+(?:default\s+)?(?:function|const|class|let)\s+([A-Za-z0-9_]+)")
 _DEFAULT_EXPORT_RE = re.compile(r"export\s+default\s+([A-Za-z0-9_]+)\s*;")
 _IMPORT_STMT_RE = re.compile(r"import\s+(?:type\s+)?(?:([A-Za-z0-9_]+)\s*,?\s*)?(?:\{([^}]+)\})?\s*from\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 _STRIP_IMPORTS_RE = re.compile(r"import\s+(?:type\s+)?(?:[\s\S]*?from\s+)?['\"][^'\"]+['\"]\s*;?")
+_TYPE_PREFIX_RE = re.compile(r"^type\s+")
+_NAMED_REEXPORT_RE = re.compile(r"export\s+(?:type\s+)?\{([^}]+)\}\s*from\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_WILDCARD_REEXPORT_RE = re.compile(r"export\s+\*(?:\s+as\s+([A-Za-z0-9_]+))?\s+from\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def relativize_src_path(file_path: Path, root_dir: Path, src_dir: Path) -> Optional[str]:
@@ -35,13 +38,20 @@ def extract_exports(content: str, default_name: str) -> List[str]:
     return list(set(exports))
 
 
+def _clean_specifier(spec: str) -> str:
+    """Strip inline 'type ' prefix and extract local alias if 'as' is present."""
+    p = _TYPE_PREFIX_RE.sub("", spec.strip()).strip()
+    if not p:
+        return ""
+    if " as " in p:
+        return _TYPE_PREFIX_RE.sub("", p.split(" as ", 1)[1].strip()).strip()
+    return p
+
+
 def _parse_import_symbols(default_sym: Optional[str], named_block: Optional[str]) -> List[str]:
     symbols: List[str] = [default_sym.strip()] if default_sym else []
     for part in (named_block or "").split(","):
-        p = part.strip()
-        if not p:
-            continue
-        local_sym = p.split(" as ")[1].strip() if " as " in p else p
+        local_sym = _clean_specifier(part)
         if local_sym:
             symbols.append(local_sym)
     return symbols
@@ -52,11 +62,32 @@ def extract_imports(content: str) -> List[ComponentImport]:
     body_content = _STRIP_IMPORTS_RE.sub("", content)
     imports: List[ComponentImport] = []
     for match in _IMPORT_STMT_RE.finditer(content):
-        symbols = _parse_import_symbols(match.group(1), match.group(2))
+        default_sym = match.group(1).strip() if match.group(1) else None
+        source_str = match.group(3)
+        symbols = _parse_import_symbols(default_sym, match.group(2))
         used = [s for s in symbols if re.search(rf"\b{re.escape(s)}\b", body_content)]
-        dead = [s for s in symbols if s not in used]
-        imports.append(ComponentImport(source_str=match.group(3), imported_symbols=symbols, used_symbols=used, dead_symbols=dead))
+        exempt_react_default = default_sym == "React" and source_str == "react"
+        dead = [s for s in symbols if s not in used and not (exempt_react_default and s == "React")]
+        imports.append(ComponentImport(source_str=source_str, imported_symbols=symbols, used_symbols=used, dead_symbols=dead))
     return imports
+
+
+def extract_reexports(content: str) -> List[ComponentReexport]:
+    """Extract named, aliased, multi-line, and wildcard barrel re-exports."""
+    reexports: List[ComponentReexport] = []
+    for match in _NAMED_REEXPORT_RE.finditer(content):
+        exported = [s for part in match.group(1).split(",") if (s := _clean_specifier(part))]
+        reexports.append(ComponentReexport(source_str=match.group(2), exported_symbols=exported, is_wildcard=False))
+    for match in _WILDCARD_REEXPORT_RE.finditer(content):
+        alias = match.group(1).strip() if match.group(1) else None
+        reexports.append(
+            ComponentReexport(
+                source_str=match.group(2),
+                exported_symbols=[alias] if alias else [],
+                is_wildcard=True,
+            )
+        )
+    return reexports
 
 
 def resolve_import_path(current_file: Path, source_str: str, root_dir: Path, src_dir: Path) -> Optional[str]:

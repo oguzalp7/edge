@@ -28,5 +28,7 @@ Review git diffs and physical execution evidence across three orthogonal axes: C
    - If `PASS` -> FSM advances `REVIEW -> STAGING`: message `@orchestrator` with `[READY_FOR_STAGING]`.
 
 ### Distilled Invariants (CAND-e9e3f305, CAND-1c90e317, CAND-d80977db)
+- **Structural Reader-Load & Blast-Radius Ladder:** Grade human readability via **Hop Delta (`<= 0`)** and **Mutable State Scope Delta (`<= 0`)** — reject naive wall-clock timer guesses. Verify safety facts on the **Blast-Radius Proof Ladder (Levels 1–5)** (`>= Level 3–4` for contract/schema changes).
+- **Hillclimb Trail Audit:** When reviewing iterative hillclimb runs, audit append-only `decision.tsv` against command transcripts and emit an **`Attention`** section flagging borderline deltas or untested premises.
 - **Zero-Gate-Failure Invariant:** NEVER seal `PASS` without verifying all gates (`gate.py`, UI diff, ProofVerifier, tests/typecheck) exited `0`; timed-out gates (`124`) are automatic `FAIL`.
 - **WSL `--cd` Anchor & Anti-Polling:** Run WSL commands with `--cd <worktree_or_project_path>`, use `git grep -n`, and never busy-poll `manage_task`.

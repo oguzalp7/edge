@@ -59,5 +59,8 @@ class AuditSummary:
     critical_hotspots: int = 0
     attention_files: int = 0
     clean_files: int = 0
+    sloc_weighted_risk: float = 0.0
+    critical_sloc: int = 0
+    critical_sloc_ratio: float = 0.0
     overall_health_score: float = 100.0  # 0 to 100
     file_results: List[FileMetrics] = field(default_factory=list)
