@@ -1,5 +1,6 @@
 """BrigadeFSM mixin: guards_hermetic."""
 
+import json
 from pathlib import Path
 import shlex
 import shutil
@@ -8,6 +9,41 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from tools.brigade.models import Ticket
 from tools.common import normalize_target_path
+
+
+def _has_npm_test_unit_script(package_json: Path) -> bool:
+    """Return True if package.json parses cleanly and defines a truthy scripts['test:unit']."""
+    try:
+        data = json.loads(package_json.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    scripts = data.get("scripts")
+    return isinstance(scripts, dict) and bool(scripts.get("test:unit"))
+
+
+def detect_default_test_seam(repo_path: Path) -> str:
+    """Detect the default unit-test command seam for a repository or worktree."""
+    package_json = repo_path / "package.json"
+    if package_json.exists():
+        if not (repo_path / "pyproject.toml").exists() or _has_npm_test_unit_script(package_json):
+            return "npm run test:unit"
+    uv_bin = shutil.which("uv") or next(
+        (
+            str(cand)
+            for cand in (
+                Path("/opt/homebrew/bin/uv"),
+                Path("/usr/local/bin/uv"),
+                Path.home() / ".local" / "bin" / "uv",
+            )
+            if cand.is_file()
+        ),
+        None,
+    )
+    if uv_bin:
+        return f"{shlex.quote(uv_bin)} run --with pytest pytest -q"
+    return f"{shlex.quote(sys.executable)} -m pytest -q"
 
 
 class FsmGuardsHermeticMixin:
@@ -21,17 +57,9 @@ class FsmGuardsHermeticMixin:
 
     def _resolve_test_command(self, eff_dir: Path) -> str:
         ticket = self.state.active_ticket
-        if ticket and ticket.test_seam_command:
+        if ticket and (ticket.test_seam_command or "").strip():
             return ticket.test_seam_command
-        if (eff_dir / "package.json").exists():
-            return "npm run test:unit"
-        uv_bin = shutil.which("uv") or next(
-            (str(c) for c in (Path("/opt/homebrew/bin/uv"), Path("/usr/local/bin/uv"), Path.home() / ".local" / "bin" / "uv") if c.is_file()),
-            None,
-        )
-        if uv_bin:
-            return f"{shlex.quote(uv_bin)} run --with pytest pytest -q"
-        return f"{shlex.quote(sys.executable)} -m pytest -q"
+        return detect_default_test_seam(eff_dir)
 
     def _should_run_typecheck(self, eff_dir: Path, ticket: Optional[Ticket]) -> Tuple[bool, List[str]]:
         from tools.common.profiles import has_profile_capability, resolve_active_profiles

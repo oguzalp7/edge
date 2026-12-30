@@ -1,13 +1,16 @@
 """BrigadeFSM mixin: guards_entry."""
 
+import shlex
 from typing import Tuple, Dict, Any, Optional, List, Set
 
 from tools.brigade.flight_recorder import FlightRecorder
 from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_TIMEOUT_SECONDS, YELLOW_HEAT_THRESHOLD, call_facade, should_lease_worktree
+from tools.brigade.fsm_ops.guards_hermetic import detect_default_test_seam
 from tools.brigade.fsm_ops.spec_expected import _extract_spec_expected_files
 from tools.brigade.fsm_ops.spec_files import _is_non_prod_file, _parse_porcelain_paths
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
 from tools.brigade.worktree import acquire_worktree, is_treehouse_installed, return_worktree
+from tools.common import normalize_target_path
 
 
 def _normalize_rel_token(raw: str) -> str:
@@ -93,8 +96,10 @@ class FsmGuardsEntryMixin:
         if not ticket:
             return False, "No active ticket found in RED_TEST state.", {}
 
-        test_cmd = ticket.test_seam_command if ticket.test_seam_command else "npm run test:unit"
-        test_code, test_out, test_err = self._run_cmd(test_cmd.split())
+        eff_dir = normalize_target_path(ticket.worktree_path) if ticket.worktree_path else self.target_repo
+        raw_seam = ticket.test_seam_command or ""
+        test_cmd = raw_seam if raw_seam.strip() else detect_default_test_seam(eff_dir)
+        test_code, test_out, test_err = self._run_cmd(shlex.split(test_cmd))
 
         # 1. Pass-Before-Code Rejection
         if test_code == 0:

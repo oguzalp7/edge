@@ -7,6 +7,7 @@ import re
 from tools.brigade.e2e_rubric import evaluate_e2e_rubric
 from tools.brigade.flight_recorder import FlightRecorder
 from tools.brigade.fsm_ops.constants import GREEN_HEAT_THRESHOLD, VERIFICATION_TIMEOUT_SECONDS, YELLOW_HEAT_THRESHOLD, call_facade, should_lease_worktree
+from tools.brigade.fsm_ops.guards_hermetic import detect_default_test_seam
 from tools.brigade.fsm_ops.spec_expected import _extract_spec_expected_files
 from tools.brigade.fsm_ops.spec_files import _is_non_prod_file, _parse_porcelain_paths
 from tools.brigade.models import BrigadeState, Checkpoint, ContextHeatZone, CycleState, ReviewFinding, StationRole, Ticket, TransitionLog
@@ -152,9 +153,14 @@ class FsmSliceStartMixin:
             return ""
         return spec_fp.read_text(encoding="utf-8", errors="replace")
 
+    def _resolve_test_seam_command(self, test_seam_command: Optional[str]) -> str:
+        if test_seam_command and test_seam_command.strip():
+            return test_seam_command
+        return detect_default_test_seam(self.target_repo)
+
     def _finish_admitted_slice(
         self, name: str, clean_name: str, eff_domain: str, ticket_id: str, branch_name: str,
-        track: str, target_file: str, test_seam_command: str, allow_schema_migration: bool,
+        track: str, target_file: str, test_seam_command: Optional[str], allow_schema_migration: bool,
         auto_lease_worktree: bool, expected_files: Optional[List[str]], spec_path: Optional[str],
         lavish_path: Optional[str], require_qa: Optional[bool], issue_number: Optional[int],
         parent_issue: Optional[int], offline: bool, allow_overlap: bool, tier: str = "standard",
@@ -171,9 +177,10 @@ class FsmSliceStartMixin:
         )
         if not admission.allowed:
             return False, None, admission.reason
+        resolved_seam = self._resolve_test_seam_command(test_seam_command)
         ticket = self._create_slice_ticket(
             ticket_id, track, eff_domain, clean_name, name, target_file, branch_name,
-            test_seam_command, allow_schema_migration, eff_exp, eff_spec, lavish_path,
+            resolved_seam, allow_schema_migration, eff_exp, eff_spec, lavish_path,
             require_qa, eff_issue, eff_parent, offline, all_c, tier=eff_tier,
         )
         e2e_paths = eff_exp or ([target_file] if target_file else [])
@@ -194,7 +201,7 @@ class FsmSliceStartMixin:
 
     def start_slice(
         self, name: str, track: str = "feature", target_file: str = "", domain: str = "",
-        test_seam_command: str = "npm run test:unit", allow_schema_migration: bool = True,
+        test_seam_command: Optional[str] = None, allow_schema_migration: bool = True,
         auto_lease_worktree: bool = True, expected_files: Optional[List[str]] = None,
         spec_path: Optional[str] = None, lavish_path: Optional[str] = None,
         require_qa: Optional[bool] = None, issue_number: Optional[int] = None,
