@@ -74,6 +74,7 @@ def _render_selected_plans(
     parent_issue: Optional[int],
     base_ref: Optional[str] = None,
     numstat_entries: Optional[List[NumstatEntry]] = None,
+    split_branches: bool = False,
 ) -> str:
     from tools.brigade.ship_tracker import format_pr_issue_links, resolve_pr_issue_refs
 
@@ -93,7 +94,7 @@ def _render_selected_plans(
             _render_plan_bodies(
                 plan, base_branch, context_terms, rec_ex, gate_status,
                 door_type=door_type, blast_radius=blast_radius, pr_issue_links=plan_links,
-                numstat=plan_numstat,
+                numstat=plan_numstat, split_branches=split_branches,
             )
         else:
             p_rec = plan_receipts.get(plan.spec_slug)
@@ -101,6 +102,7 @@ def _render_selected_plans(
             _render_plan_bodies(
                 plan, base_branch, context_terms, p_rec, gate_status,
                 door_type=door_type, pr_issue_links=plan_links, numstat=plan_numstat,
+                split_branches=split_branches,
             )
     top_refs, top_parent = resolve_pr_issue_refs(
         repo, issue_numbers=issue_numbers, parent_issue=parent_issue, base_ref=base_ref,

@@ -86,6 +86,27 @@ def _format_security_audit_block(security_report: Optional[Dict[str, Any]]) -> L
     ]
 
 
+def _examiner_seal_key(receipt: Optional[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+    if not receipt or not isinstance(receipt, dict):
+        return None
+    verdict = str(receipt.get("verdict") or "").upper()
+    summary = str(receipt.get("summary") or "").strip()
+    if not verdict and not summary:
+        return None
+    return (verdict, summary)
+
+
+def _has_matching_refactor_seal(refactor_receipts: List[Dict[str, Any]], examiner_receipt: Dict[str, Any]) -> bool:
+    top_key = _examiner_seal_key(examiner_receipt)
+    if top_key is None:
+        return False
+    for rec in refactor_receipts:
+        s4 = rec.get("seal_4_examiner") if isinstance(rec, dict) else None
+        if s4 and _examiner_seal_key(s4) == top_key:
+            return True
+    return False
+
+
 def _format_evidence_section(
     specs_linked: List[str],
     verified_proofs: List[Dict[str, Any]],
@@ -102,7 +123,7 @@ def _format_evidence_section(
     lines.append(f"- **Gate Status:** {gate_status}")
     if refactor_receipts:
         lines.extend(_format_refactor_evidence_block(refactor_receipts))
-        if examiner_receipt:
+        if examiner_receipt and not _has_matching_refactor_seal(refactor_receipts, examiner_receipt):
             lines.extend(_format_examiner_seal_block(examiner_receipt))
     else:
         lines.extend(_format_examiner_seal_block(examiner_receipt))

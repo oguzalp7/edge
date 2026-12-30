@@ -74,6 +74,7 @@ def _render_plan_bodies(
     blast_radius: Optional[Dict[str, Any]] = None,
     pr_issue_links: str = "",
     numstat: Optional[NumstatSummary] = None,
+    split_branches: bool = False,
 ) -> None:
     if plan.realization_audit is None:
         plan.realization_audit = compute_realization_audit(plan, plan.spec_digest, plan_receipt)
@@ -87,8 +88,9 @@ def _render_plan_bodies(
         refactor_receipts=ref_list, door_type=door_type, blast_radius=blast_radius,
         pr_issue_links=pr_issue_links, numstat=numstat,
     )
+    refspec = f"{plan.pr_branch}:refs/heads/{plan.pr_branch}" if split_branches else f"HEAD:refs/heads/{plan.pr_branch}"
     ship_cmd = (
-        f"git push -u origin {shlex.quote(plan.pr_branch)}\n"
+        f"git push origin {shlex.quote(refspec)}\n"
         f"gh pr create --base {shlex.quote(base_branch)} --head {shlex.quote(plan.pr_branch)} --title {shlex.quote(plan.pr_title)}"
     )
     plan.pr_body = pr_body

@@ -39,11 +39,40 @@ def _resolve_ticket_targets(fm: Dict[str, Any], ticket: Any) -> Tuple[List[str],
     return target_rules, target_files, metric_targets, tasks_axi_id
 
 
+def _is_unmeasured_before_metrics(before: Dict[str, Any], ticket: Any) -> bool:
+    if not before:
+        return True
+    all_zero = (
+        int(before.get("sloc") or 0) == 0
+        and int(before.get("max_cc") or 0) == 0
+        and int(before.get("db_leaks") or 0) == 0
+    )
+    if not all_zero:
+        return False
+    if ticket is None:
+        return True
+    has_target = bool((getattr(ticket, "target_file", "") or "").strip())
+    has_expected = bool(getattr(ticket, "expected_files", None))
+    return not has_target and not has_expected
+
+
+def _resolve_before_metrics(
+    eff_work_dir: Path, base_branch: str, changed_files: List[str], ticket: Any
+) -> Dict[str, Any]:
+    from tools.brigade.fsm_ops.metrics_capture import capture_before_metrics_from_git
+
+    raw = dict(getattr(ticket, "before_metrics", None) or {}) if ticket else {}
+    if _is_unmeasured_before_metrics(raw, ticket):
+        return capture_before_metrics_from_git(eff_work_dir, base_branch, changed_files)
+    return raw
+
+
 def build_and_write_refactor_receipt(
     target_repo: Path, work_dir: Path, slug: str, base_branch: str,
     ticket: Any = None, examiner_receipt: Any = None, surgeon_cid: Optional[str] = None,
 ) -> Tuple[RefactorReceipt, Path, Path]:
     """Run EdgeVerificationGate, classify door risk, synthesize 4 seals, and atomically write receipt."""
+    from tools.brigade.ship.numstat import parse_git_numstat
     from tools.brigade.ship_prep import classify_merge_danger
     from tools.gate import EdgeVerificationGate
 
@@ -59,9 +88,14 @@ def build_and_write_refactor_receipt(
         changed_files = [norm_rel(ticket.target_file)]
     _, diff_stat, _ = run_git(eff_work_dir, ["diff", "--stat", f"{base_branch}..HEAD"])
     _, diff_text, _ = run_git(eff_work_dir, ["diff", f"{base_branch}..HEAD"])
-    door_type, blast_radius = classify_merge_danger(changed_files, diff_stat=diff_stat, diff_text=diff_text, is_refactor=True)
+    ns_code, raw_numstat, _ = run_git(eff_work_dir, ["diff", "--numstat", f"{base_branch}..HEAD"])
+    numstat_entries = parse_git_numstat(raw_numstat) if ns_code == 0 and raw_numstat else None
+    door_type, blast_radius = classify_merge_danger(
+        changed_files, diff_stat=diff_stat, diff_text=diff_text, is_refactor=True, numstat_entries=numstat_entries,
+    )
     target_rules, target_files, metric_targets, tasks_axi_id = _resolve_ticket_targets(fm, ticket)
     eff_surgeon_cid = surgeon_cid or (getattr(ticket, "surgeon_cid", None) if ticket else None)
+    before_metrics = _resolve_before_metrics(eff_work_dir, base_branch, changed_files, ticket)
     receipt = RefactorReceipt(
         slug=slug, ticket_id=ticket_id, track=track,
         seal_1_intent={
@@ -70,7 +104,7 @@ def build_and_write_refactor_receipt(
             "commit_sha": commit_sha, "behavior_preserved": True, "door_type": door_type,
             "one_way_reasons": list(blast_radius.get("one_way_reasons") or []), "ticket_path": ticket_rel_path, "tasks_axi_id": tasks_axi_id,
         },
-        seal_2_metrics={"before": dict(getattr(ticket, "before_metrics", None) or {}) if ticket else {}, "after": dict(gate_payload.get("metrics") or {}), "metric_targets": metric_targets},
+        seal_2_metrics={"before": before_metrics, "after": dict(gate_payload.get("metrics") or {}), "metric_targets": metric_targets},
         seal_3_gate={"all_passed": bool(gate_payload.get("all_passed")), "stages": list(gate_payload.get("stages") or []), "commit_sha": commit_sha, "base_branch": base_branch, "track": track},
         seal_4_examiner=build_seal_4_from_examiner(examiner_receipt, eff_surgeon_cid, changed_files),
     )
