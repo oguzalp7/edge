@@ -83,6 +83,30 @@ class FsmShipPrMixin:
             return False, f"Failed to merge GitHub PR for {branch}: {m_err or m_out}"
         return self._finalize_pr_merge_state(ticket, diff_repo, branch, pr_title, pr_url, is_refactor_track, offline)
 
+    def _handle_opened_pr_outcome(
+        self,
+        ticket: Ticket,
+        diff_repo: Path,
+        branch: str,
+        pr_title: str,
+        is_one_way: bool,
+        one_way_reasons: List[str],
+        auto_merge_two_way: bool,
+        is_refactor_track: bool,
+        offline: bool,
+    ) -> Tuple[bool, str]:
+        label = ticket.pr_url or pr_title
+        if is_one_way:
+            reasons_msg = f" Reasons: {'; '.join(one_way_reasons)}" if one_way_reasons else ""
+            return True, f"One-way door PR opened ({label}) and held open for mandatory human review before merging.{reasons_msg}"
+        if auto_merge_two_way:
+            return self._handle_pr_automerge(ticket, diff_repo, branch, pr_title, ticket.pr_url, is_refactor_track, offline)
+        if is_refactor_track:
+            self._transition(CycleState.AWAITING_MERGE, f"Two-way door PR {ticket.pr_url or branch} opened without auto-merge; awaiting merge confirmation.")
+            return True, f"Two-way door PR ({label}) opened; state transitioned to AWAITING_MERGE."
+        self._reset_after_slice_finish(ticket)
+        return True, f"Two-way door PR ({label}) opened targeting {self.state.base_branch} (auto-merge disabled)."
+
     def _finish_slice_via_pr(self, ticket: Ticket, auto_merge_two_way: bool = True, offline: bool = False) -> Tuple[bool, str]:
         from tools.brigade.ship_prep import prepare_ship_payload
 
@@ -110,13 +134,7 @@ class FsmShipPrMixin:
             return False, f"Failed to create GitHub PR for {branch}: {c_err or c_out}"
         ticket.pr_url = self._extract_pr_url(c_out)
         self.save()
-        if is_one_way:
-            reasons_msg = f" Reasons: {'; '.join(one_way_reasons)}" if one_way_reasons else ""
-            return True, f"One-way door PR opened ({ticket.pr_url or pr_title}) and held open for mandatory human review before merging.{reasons_msg}"
-        if auto_merge_two_way:
-            return self._handle_pr_automerge(ticket, diff_repo, branch, pr_title, ticket.pr_url, is_refactor_track, offline)
-        if is_refactor_track:
-            self._transition(CycleState.AWAITING_MERGE, f"Two-way door PR {ticket.pr_url or branch} opened without auto-merge; awaiting merge confirmation.")
-            return True, f"Two-way door PR ({ticket.pr_url or pr_title}) opened; state transitioned to AWAITING_MERGE."
-        self._reset_after_slice_finish(ticket)
-        return True, f"Two-way door PR ({pr_title}) created and auto-merged into {self.state.base_branch}."
+        return self._handle_opened_pr_outcome(
+            ticket, diff_repo, branch, pr_title, is_one_way, one_way_reasons,
+            auto_merge_two_way, is_refactor_track, offline,
+        )

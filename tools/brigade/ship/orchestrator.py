@@ -26,9 +26,12 @@ from tools.brigade.ship.orchestrator_render import _assemble_ship_result, _rende
 def _evaluate_danger_with_receipts(
     changed_files: List[str], diff_stat: str, diff_text: str, head_branch: str,
     ticket: Optional[Ticket], refactor_receipts: List[Tuple[str, Dict[str, Any]]],
+    numstat_entries: Optional[List[Any]] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     is_refactor_slice = head_branch.startswith("refactor/") or bool(refactor_receipts) or (ticket is not None and getattr(ticket, "track", "") in ("core", "ui"))
-    door_type, blast_radius = classify_merge_danger(changed_files, diff_stat, diff_text=diff_text, is_refactor=is_refactor_slice)
+    door_type, blast_radius = classify_merge_danger(
+        changed_files, diff_stat, diff_text=diff_text, is_refactor=is_refactor_slice, numstat_entries=numstat_entries,
+    )
     for _, rec in refactor_receipts:
         s1 = rec.get("seal_1_intent") or {}
         for reason in s1.get("one_way_reasons") or []:
@@ -105,7 +108,10 @@ def prepare_ship_payload(
     index_changes = parse_index_diff(idx_diff)
     ticket, examiner_receipt, gate_status, receipts_by_ticket = _load_brigade_history_snapshot(repo)
     refactor_receipts = _discover_refactor_receipts(repo, changed_files)
-    door_type, blast_radius = _evaluate_danger_with_receipts(changed_files, diff_stat, diff_text, head_branch, ticket, refactor_receipts)
+    numstat_entries = collect_git_numstat(repo, eff_base)
+    door_type, blast_radius = _evaluate_danger_with_receipts(
+        changed_files, diff_stat, diff_text, head_branch, ticket, refactor_receipts, numstat_entries=numstat_entries,
+    )
     context_terms = _read_context_terms(repo, _compute_search_tokens(blast_radius, index_changes))
     specs_linked, ticket_map, ticket_by_slug = _discover_specs_and_tickets(
         repo, eff_base, changed_files, index_changes, receipts_by_ticket,
@@ -125,11 +131,10 @@ def prepare_ship_payload(
         res_pub = _empty_result(base_branch, head_branch)
         res_pub.spec_plans, res_pub.verified_proofs = plans, verified_proofs
         return False, res_pub, pub_err
-    numstat_entries = collect_git_numstat(repo, eff_base)
     top_links = _render_selected_plans(
         repo, plans, base_branch, context_terms, plan_receipts, gate_status,
         door_type, blast_radius, issue_numbers, parent_issue,
-        base_ref=eff_base, numstat_entries=numstat_entries,
+        base_ref=eff_base, numstat_entries=numstat_entries, split_branches=split_branches,
     )
     smoke_report, sec_report, gate_err = _run_tier2_gates(repo, base_branch, eff_base, changed_files, require_smoke, eff_stages)
     result = _assemble_ship_result(
