@@ -76,17 +76,10 @@ def _fallback_sys_python() -> ToolProbeResult:
 
 def _has_wsl_distro(resolved: str, timeout: int = 3) -> bool:
     try:
-        proc = subprocess.run(
-            [resolved, "--list", "--quiet"],
-            capture_output=True,
-            timeout=timeout,
-        )
+        proc = subprocess.run([resolved, "--list", "--quiet"], capture_output=True, timeout=timeout)
     except Exception:
         return False
-    if proc.returncode != 0:
-        return False
-    stdout = _decode_output(proc.stdout)
-    return any(line.strip() for line in stdout.splitlines())
+    return proc.returncode == 0 and any(line.strip() for line in _decode_output(proc.stdout).splitlines())
 
 
 def _run_version_probe(name: str, resolved: str, timeout: int) -> ToolProbeResult:
@@ -177,25 +170,44 @@ def _validate_hooks_json(hooks_json_path: Path, issues: List[str]) -> None:
             )
 
 
+def _validate_posix_script(path: Path, rel_path: str, issues: List[str]) -> None:
+    if b"\r" in path.read_bytes():
+        issues.append(f"{rel_path} must use LF-only line endings")
+    if os.name == "posix" and not (os.access(path, os.X_OK) and (os.stat(path).st_mode & stat.S_IXUSR)):
+        issues.append(f"{rel_path} is not executable (+x missing)")
+
+
+def _is_posix_bin_wrapper(path: Path) -> bool:
+    return path.is_file() and path.suffix.lower() != ".cmd" and not path.name.startswith(".")
+
+
+def _iter_posix_targets(root: Path) -> List[Tuple[Path, str]]:
+    targets: List[Tuple[Path, str]] = []
+    bin_dir, scripts_dir = root / "bin", root / "scripts"
+    if bin_dir.is_dir():
+        targets.extend((p, f"bin/{p.name}") for p in sorted(bin_dir.iterdir()) if _is_posix_bin_wrapper(p))
+    if scripts_dir.is_dir():
+        targets.extend((p, f"scripts/{p.name}") for p in sorted(scripts_dir.glob("*.sh")) if p.is_file())
+    return targets
+
+
 def _validate_dispatch_cmd(cmd_path: Path, issues: List[str]) -> None:
     if not cmd_path.is_file():
         issues.append(f"Missing {cmd_path}")
         return
-    raw_bytes = cmd_path.read_bytes()
-    if b"\r" in raw_bytes:
-        issues.append("hooks/dispatch.cmd must use LF-only line endings")
-    if os.name == "posix" and not (os.stat(cmd_path).st_mode & stat.S_IXUSR):
-        issues.append("hooks/dispatch.cmd is not executable (+x missing)")
+    _validate_posix_script(cmd_path, "hooks/dispatch.cmd", issues)
 
 
 def check_hooks_health(plugin_root: Path) -> HooksHealthResult:
-    """Validate hooks.json, hooks/dispatch.cmd, and hooks/dispatch.py under plugin_root."""
+    """Validate hooks, POSIX bin wrappers, and scripts/*.sh under plugin_root."""
     root = Path(plugin_root)
     issues: List[str] = []
     _validate_hooks_json(root / "hooks.json", issues)
     _validate_dispatch_cmd(root / "hooks" / "dispatch.cmd", issues)
     if not (root / "hooks" / "dispatch.py").is_file():
         issues.append("Missing hooks/dispatch.py")
+    for path, rel_path in _iter_posix_targets(root):
+        _validate_posix_script(path, rel_path, issues)
     return HooksHealthResult(ok=(len(issues) == 0), issues=issues, plugin_root=str(root))
 
 
@@ -221,11 +233,7 @@ def _recommend_profile(probes: Dict[str, ToolProbeResult]) -> str:
     return "full" if has_full else "core"
 
 
-def _status_for_tools(
-    probes: Dict[str, ToolProbeResult],
-    tools: Tuple[str, ...],
-    missing_status: str = "passive",
-) -> str:
+def _status_for_tools(probes: Dict[str, ToolProbeResult], tools: Tuple[str, ...], missing_status: str = "passive") -> str:
     return "native" if _has(probes, *tools) else missing_status
 
 
@@ -279,8 +287,10 @@ def build_capability_matrix(probes: Dict[str, ToolProbeResult]) -> Tuple[List[Ca
         ("wsl_bridge", wsl_status, wsl_detail, ["wsl"]),
     )
     if "cloudflared" in probes:
-        specs = (*specs, (PUBLIC_TUNNEL_CAPABILITY, _status_for_tools(probes, ("cloudflared",)), "Optional [PUBLIC PREVIEW] Cloudflare Quick Tunnel for Lavish sessions", ["cloudflared"]))
+        cf_desc = "Optional [PUBLIC PREVIEW] Cloudflare Quick Tunnel for Lavish sessions"
+        specs = (*specs, (PUBLIC_TUNNEL_CAPABILITY, _status_for_tools(probes, ("cloudflared",)), cf_desc, ["cloudflared"]))
     if "system_chrome" in probes:
-        specs = (*specs, ("system_chrome", _status_for_tools(probes, ("system_chrome",)), "System Chrome/Chromium binary for @playwright/test (CHROME_BIN)", ["system_chrome"]))
+        chrome_desc = "System Chrome/Chromium binary for @playwright/test (CHROME_BIN)"
+        specs = (*specs, ("system_chrome", _status_for_tools(probes, ("system_chrome",)), chrome_desc, ["system_chrome"]))
     entries = [CapabilityEntry(name=n, status=s, detail=d, required_tools=r) for n, s, d, r in specs]
     return entries, _recommend_profile(probes)
