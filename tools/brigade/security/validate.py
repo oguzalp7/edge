@@ -11,7 +11,7 @@ from tools.brigade.security.constants import _AUDIT_EXTS, _IGNORED_DIRS, _JS_TS_
 def _is_auditable_source(path: Path, rel_posix: str) -> bool:
     if not path.is_file() or path.suffix not in _AUDIT_EXTS:
         return False
-    if set(path.parts) & _IGNORED_DIRS:
+    if set(Path(rel_posix).parts) & _IGNORED_DIRS:
         return False
     name = path.name
     return not (name.startswith("test_") or "_test." in name or ".test." in name or ".spec." in name)

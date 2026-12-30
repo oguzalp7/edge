@@ -365,8 +365,9 @@ def test_ac02_diff_scoped_legacy_puppeteer_guard_in_stage4_preserves_stage_indic
         (4, "Observability Hygiene Gate"),
         (5, "Python Type-Annotation Gate"),
         (6, "Type Escape Gate"),
-        (7, "Dual-Theme & A11y Heuristic Gate"),
-        (8, "Next.js Force-Dynamic SSR Guard"),
+        (7, "Shape Clone Gate"),
+        (8, "Dual-Theme & A11y Heuristic Gate"),
+        (9, "Next.js Force-Dynamic SSR Guard"),
     ]
 
     # 1. Editing non-puppeteer lines beside untouched legacy imports MUST PASS (zero false positives)

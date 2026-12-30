@@ -134,7 +134,7 @@ tracked_paths:
 class TestDriftStateStore(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -164,7 +164,7 @@ class TestDriftStateStore(unittest.TestCase):
 class TestDriftScanner(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
         # Create docs/domains/bookings.md
         domains_dir = self.repo / "docs" / "domains"
@@ -446,7 +446,7 @@ class TestSpecDiscoveryAndArchiving(unittest.TestCase):
 class TestDomainConsolidation(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -505,7 +505,7 @@ tracked_paths:
         self.assertEqual(agy_cmd[5], "-p")
         self.assertIn("orders", agy_cmd[-1])
         self.assertTrue(target_path.exists())
-        self.assertEqual(target_path.relative_to(self.repo).as_posix(), "docs/orders/DOMAIN.md")
+        self.assertEqual(target_path.resolve().relative_to(self.repo.resolve()).as_posix(), "docs/orders/DOMAIN.md")
         written_doc = target_path.read_text(encoding="utf-8")
         self.assertFalse(written_doc.lstrip().startswith("---"))
         self.assertNotIn("tracked_paths:", written_doc)
@@ -522,11 +522,63 @@ tracked_paths:
         self.assertEqual(rec.doc_path, "docs/orders/DOMAIN.md")
         self.assertEqual(rec.last_checked_sha, "sha_initial")
 
+    @patch("tools.drift.scanner.run_command")
+    def test_consolidate_domain_with_symlinked_repo_path(self, mock_run_command):
+        """Regression for macOS /var -> /private/var symlinked repo_path passed to consolidate_domain."""
+        real_repo = self.repo / "real_repo"
+        real_repo.mkdir(parents=True, exist_ok=True)
+        symlink_repo = self.repo / "symlink_repo"
+        try:
+            os.symlink(real_repo, symlink_repo, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"Symlink creation unavailable on this platform: {exc}")
+
+        specs_dir = symlink_repo / ".edge" / "specs"
+        specs_dir.mkdir(parents=True, exist_ok=True)
+        source_spec = specs_dir / "slice-billing.md"
+        source_spec.write_text("# Slice Billing", encoding="utf-8")
+
+        mock_generated_doc = "# Domain: billing\n\n- **Owner / DRI:** @billing\n"
+
+        def mock_cmd(cmd, cwd=None, timeout=None):
+            if cmd == ["git", "rev-parse", "HEAD"]:
+                return (0, "sha_symlink_head", "")
+            if isinstance(cmd, list) and cmd[0] == "agy":
+                return (0, mock_generated_doc, "")
+            return (1, "", "Unknown")
+
+        mock_run_command.side_effect = mock_cmd
+
+        success, target_path, _msg = consolidate_domain(
+            repo_path=symlink_repo,
+            domain="billing",
+            tracked_paths=["src/billing/**"],
+            source_specs=[source_spec],
+            archive_sources=True,
+        )
+
+        self.assertTrue(success)
+        self.assertTrue(target_path.exists())
+        self.assertEqual(
+            target_path.resolve().relative_to(symlink_repo.resolve()).as_posix(),
+            "docs/billing/DOMAIN.md",
+        )
+        self.assertEqual(
+            target_path.resolve(),
+            (real_repo / "docs" / "billing" / "DOMAIN.md").resolve(),
+        )
+        self.assertFalse(source_spec.exists())
+        self.assertTrue((real_repo / ".edge" / "archive" / "specs" / "slice-billing.md").exists())
+        rec = DriftStateStore.load_from_repo(symlink_repo).get_record("billing")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec.doc_path, "docs/billing/DOMAIN.md")
+        self.assertEqual(rec.last_checked_sha, "sha_symlink_head")
+
 
 class TestDriftCli(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
         # Setup canonical domain
         domains_dir = self.repo / "docs" / "domains"
@@ -703,7 +755,7 @@ Prose mentioning [INV-PROSE-IGNORED] and [PAT-PROSE-IGNORED] must not be collect
 class TestDualDiscoveryAndDriftCheck(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -819,7 +871,7 @@ class TestDualDiscoveryAndDriftCheck(unittest.TestCase):
 class TestOntologyValidation(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -1097,7 +1149,7 @@ class TestOntologyValidation(unittest.TestCase):
 class TestDriftCliOntologyAndCanonical(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -1226,7 +1278,7 @@ class TestDependencyInversionV11(unittest.TestCase):
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.repo = Path(self.temp_dir.name)
+        self.repo = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
         self.temp_dir.cleanup()

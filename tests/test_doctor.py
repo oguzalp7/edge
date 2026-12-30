@@ -283,6 +283,111 @@ def test_check_hooks_health_valid_and_broken_cases(tmp_path: Path) -> None:
     assert any("cmd /c" in issue for issue in unprefixed_res.issues)
 
 
+def test_check_hooks_health_bin_wrappers_and_shell_scripts_healthy_and_idempotent(tmp_path: Path) -> None:
+    checks = importlib.import_module("tools.doctor.checks")
+
+    # 1. Backward compatibility: hook-only fixture omitting bin/ and scripts/ remains healthy
+    hook_only = _make_healthy_plugin_tree(tmp_path / "hook_only")
+    assert not (hook_only / "bin").exists()
+    assert not (hook_only / "scripts").exists()
+    hook_only_res = checks.check_hooks_health(hook_only)
+    assert _is_hooks_healthy(hook_only_res) is True
+    assert hook_only_res.issues == []
+
+    # 2. Healthy bin/ and scripts/ (LF + 0o755 on POSIX) + Windows .cmd/.ps1 ignored
+    healthy_full = _make_healthy_plugin_tree(tmp_path / "healthy_full")
+    bin_dir = healthy_full / "bin"
+    scripts_dir = healthy_full / "scripts"
+    bin_dir.mkdir()
+    scripts_dir.mkdir()
+
+    for name in ("brigade", "edge", "edge-distill", "edge-doctor"):
+        wrapper = bin_dir / name
+        wrapper.write_bytes(b"#!/usr/bin/env sh\nexit 0\n")
+        if os.name == "posix":
+            os.chmod(wrapper, 0o755)
+
+    win_cmd = bin_dir / "edge.cmd"
+    win_cmd.write_bytes(b"@echo off\r\nexit /b 0\r\n")
+    if os.name == "posix":
+        os.chmod(win_cmd, 0o644)
+
+    setup_sh = scripts_dir / "setup-node.sh"
+    setup_sh.write_bytes(b"#!/usr/bin/env bash\nexit 0\n")
+    if os.name == "posix":
+        os.chmod(setup_sh, 0o755)
+
+    setup_ps1 = scripts_dir / "setup-node.ps1"
+    setup_ps1.write_bytes(b"Write-Host 'ok'\r\n")
+    if os.name == "posix":
+        os.chmod(setup_ps1, 0o644)
+
+    res_first = checks.check_hooks_health(healthy_full)
+    res_second = checks.check_hooks_health(healthy_full)
+    assert _is_hooks_healthy(res_first) is True, f"Unexpected issues: {res_first.issues}"
+    assert res_first.issues == []
+    assert res_first.to_dict() == res_second.to_dict()
+
+
+def test_check_hooks_health_rejects_crlf_wrappers_and_shell_scripts(tmp_path: Path) -> None:
+    checks = importlib.import_module("tools.doctor.checks")
+
+    # 1. Non-.cmd bin/ wrapper with CRLF line endings fails cross-OS
+    bin_crlf_root = _make_healthy_plugin_tree(tmp_path / "bin_crlf")
+    (bin_crlf_root / "bin").mkdir()
+    bad_wrapper = bin_crlf_root / "bin" / "edge-distill"
+    bad_wrapper.write_bytes(b"#!/usr/bin/env sh\r\necho broken\r\n")
+    if os.name == "posix":
+        os.chmod(bad_wrapper, 0o755)
+    res_bin = checks.check_hooks_health(bin_crlf_root)
+    assert _is_hooks_healthy(res_bin) is False, "Expected CRLF bin/edge-distill to fail check_hooks_health"
+    assert any("bin/edge-distill" in issue.replace("\\", "/") for issue in res_bin.issues), (
+        f"Expected issue referencing 'bin/edge-distill', got: {res_bin.issues}"
+    )
+
+    # 2. scripts/*.sh with CRLF line endings fails cross-OS
+    sh_crlf_root = _make_healthy_plugin_tree(tmp_path / "sh_crlf")
+    (sh_crlf_root / "scripts").mkdir()
+    bad_sh = sh_crlf_root / "scripts" / "setup-node.sh"
+    bad_sh.write_bytes(b"#!/usr/bin/env bash\r\necho broken\r\n")
+    if os.name == "posix":
+        os.chmod(bad_sh, 0o755)
+    res_sh = checks.check_hooks_health(sh_crlf_root)
+    assert _is_hooks_healthy(res_sh) is False, "Expected CRLF scripts/setup-node.sh to fail check_hooks_health"
+    assert any("scripts/setup-node.sh" in issue.replace("\\", "/") for issue in res_sh.issues), (
+        f"Expected issue referencing 'scripts/setup-node.sh', got: {res_sh.issues}"
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable bit check applies on POSIX hosts only")
+def test_check_hooks_health_rejects_non_executable_wrappers_and_shell_scripts_on_posix(tmp_path: Path) -> None:
+    checks = importlib.import_module("tools.doctor.checks")
+
+    # 1. Non-.cmd bin/ wrapper lacking +x (0o644)
+    bin_noexec_root = _make_healthy_plugin_tree(tmp_path / "bin_noexec")
+    (bin_noexec_root / "bin").mkdir()
+    noexec_wrapper = bin_noexec_root / "bin" / "edge"
+    noexec_wrapper.write_bytes(b"#!/usr/bin/env sh\nexit 0\n")
+    os.chmod(noexec_wrapper, 0o644)
+    res_bin = checks.check_hooks_health(bin_noexec_root)
+    assert _is_hooks_healthy(res_bin) is False, "Expected 0o644 bin/edge to fail check_hooks_health on POSIX"
+    assert any("bin/edge" in issue.replace("\\", "/") for issue in res_bin.issues), (
+        f"Expected issue referencing 'bin/edge', got: {res_bin.issues}"
+    )
+
+    # 2. scripts/*.sh lacking +x (0o644)
+    sh_noexec_root = _make_healthy_plugin_tree(tmp_path / "sh_noexec")
+    (sh_noexec_root / "scripts").mkdir()
+    noexec_sh = sh_noexec_root / "scripts" / "setup-node.sh"
+    noexec_sh.write_bytes(b"#!/usr/bin/env bash\nexit 0\n")
+    os.chmod(noexec_sh, 0o644)
+    res_sh = checks.check_hooks_health(sh_noexec_root)
+    assert _is_hooks_healthy(res_sh) is False, "Expected 0o644 scripts/setup-node.sh to fail check_hooks_health on POSIX"
+    assert any("scripts/setup-node.sh" in issue.replace("\\", "/") for issue in res_sh.issues), (
+        f"Expected issue referencing 'scripts/setup-node.sh', got: {res_sh.issues}"
+    )
+
+
 def test_build_capability_matrix_lite_core_full_and_browser_aliases() -> None:
     models = importlib.import_module("tools.doctor.models")
     checks = importlib.import_module("tools.doctor.checks")
