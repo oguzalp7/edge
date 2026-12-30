@@ -1651,5 +1651,387 @@ class TestAC7FinishSliceViaPrHardeningAndAwaitingMerge(_HermeticBrigadeGitTestCa
         self.assertIn("db_leaks", pr_body)
 
 
+# =============================================================================
+# [F2 / #81] Ship/Receipt Integrity & Feature --no-auto-merge Message
+# =============================================================================
+class TestF2ShipReceiptIntegrity(_HermeticBrigadeGitTestCase):
+    @staticmethod
+    def _build_unified_diff(file_specs: List[Tuple[str, int, int]]) -> str:
+        """Synthesize a unified git diff with exact added/deleted line counts per file."""
+        chunks: List[str] = []
+        for rel_path, added, deleted in file_specs:
+            chunks.append(f"diff --git a/{rel_path} b/{rel_path}")
+            chunks.append(f"--- a/{rel_path}")
+            chunks.append(f"+++ b/{rel_path}")
+            chunks.append(f"@@ -1,{deleted} +1,{added} @@")
+            chunks.extend(f"-const oldLine{i} = {i};" for i in range(deleted))
+            chunks.extend(f"+const newLine{i} = {i};" for i in range(added))
+        return "\n".join(chunks) + "\n"
+
+    def test_f2_examiner_3axis_seal_deduplicated_tier1_and_tier2_with_edge_cases(self) -> None:
+        from tools.brigade.ship.render_evidence import _format_evidence_section
+
+        self._git("checkout", "-b", "refactor/dedup-seal")
+        head_sha = self._write_and_commit(
+            {"src/lib/bookings/repository.ts": "export const fetchAll = () => [];\n"},
+            "refactor: extract bookings helper",
+        )
+        receipts_dir = self.repo_path / ".edge" / "receipts" / "refactor"
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        seal_summary = "3-axis clean: standards, spec, evidence PASS"
+        rec = self._build_valid_receipt_dict(
+            "dedup-seal",
+            head_sha,
+            ["src/lib/bookings/repository.ts"],
+            examiner_cid="cid-examiner-2",
+            surgeon_cid="cid-surgeon-1",
+        )
+        rec["seal_4_examiner"]["summary"] = seal_summary
+        (receipts_dir / "dedup-seal.json").write_text(json.dumps(rec, indent=2), encoding="utf-8")
+
+        fsm = BrigadeFSM(self.repo_path)
+        fsm.state.base_branch = "development"
+        fsm.state.current_state = CycleState.STAGING
+        fsm.state.examiner_receipt = ExaminerReceipt(
+            verdict="PASS",
+            summary=seal_summary,
+            ticket_id="TICK-CORE-BOOKINGS",
+            examiner_cid="cid-examiner-2",
+        )
+        fsm.save()
+
+        ok, res, err = ship_prep.prepare_ship_payload(self.repo_path, base_branch="development")
+        self.assertTrue(ok, err)
+        plan = next(p for p in res.spec_plans if p.spec_slug == "dedup-seal")
+        # Tier 1 plan body and Tier 2 top-level body must render the seal exactly once
+        self.assertEqual(
+            plan.pr_body.count("### Examiner 3-Axis Seal"),
+            1,
+            f"Tier 1 PR body duplicated Examiner 3-Axis Seal:\n{plan.pr_body}",
+        )
+        self.assertEqual(
+            res.pr_body.count("### Examiner 3-Axis Seal"),
+            1,
+            f"Tier 2 PR body duplicated Examiner 3-Axis Seal:\n{res.pr_body}",
+        )
+
+        # Edge case (a): empty seal_4_examiner + non-empty top-level examiner_receipt -> renders once
+        empty_s4_rec = dict(rec, seal_4_examiner={})
+        ev_a = "\n".join(
+            _format_evidence_section(
+                specs_linked=[],
+                verified_proofs=[],
+                failed_proofs=[],
+                examiner_receipt={"verdict": "PASS", "summary": "Top-level only seal"},
+                gate_status="PASS",
+                refactor_receipts=[empty_s4_rec],
+            )
+        )
+        self.assertEqual(ev_a.count("### Examiner 3-Axis Seal"), 1, ev_a)
+        self.assertIn("Top-level only seal", ev_a)
+
+        # Edge case (b): distinct top-level examiner_receipt summary -> renders both distinct seals
+        ev_b = "\n".join(
+            _format_evidence_section(
+                specs_linked=[],
+                verified_proofs=[],
+                failed_proofs=[],
+                examiner_receipt={"verdict": "PASS", "summary": "Distinct Tier-2 release seal"},
+                gate_status="PASS",
+                refactor_receipts=[rec],
+            )
+        )
+        self.assertEqual(ev_b.count("### Examiner 3-Axis Seal"), 2, ev_b)
+        self.assertIn(seal_summary, ev_b)
+        self.assertIn("Distinct Tier-2 release seal", ev_b)
+
+    def test_f2_refactor_receipt_backfills_before_metrics_from_base_branch_when_target_omitted(self) -> None:
+        from tools.brigade.refactor_receipt import build_and_write_refactor_receipt
+
+        fsm_empty = BrigadeFSM(self.repo_path)
+        self.assertEqual(
+            fsm_empty._capture_before_metrics("", []),
+            {},
+            "_capture_before_metrics('', []) must return {} when zero eligible files are measured",
+        )
+
+        complex_py = (
+            "def route_request(a: int, b: int, c: int, d: int, e: int) -> int:\n"
+            "    total = 0\n"
+            "    if a > 0:\n"
+            "        total += 1\n"
+            "    if b > 0:\n"
+            "        total += 2\n"
+            "    if c > 0:\n"
+            "        total += 4\n"
+            "    if d > 0:\n"
+            "        total += 8\n"
+            "    if e > 0:\n"
+            "        total += 16\n"
+            "    return total\n"
+        )
+        self._write_and_commit({"tools/sample_complex.py": complex_py}, "chore: add complex python file")
+
+        # Branch modifying complex file AND adding a brand-new file with omitted target_file/expected_files
+        self._git("checkout", "-b", "refactor/no-target")
+        self._write_and_commit(
+            {
+                "tools/sample_complex.py": complex_py + "\n# minor cleanup\n",
+                "tools/sample_brand_new.py": "def helper(x: int) -> int:\n    return x + 1\n",
+            },
+            "refactor: tweak complex file and add helper",
+        )
+        no_target_ticket = Ticket(
+            ticket_id="TICK-CORE-NOTARGET",
+            track="core",
+            domain="tools",
+            rule_id="RULE-CC",
+            severity="NORMAL",
+            target_file="",
+            line_number=1,
+            fingerprint="fp-notarget",
+            description="Refactor without target_file",
+            suggested_fix="Simplify",
+            branch_name="refactor/no-target",
+            expected_files=[],
+            before_metrics={},
+        )
+        examiner = ExaminerReceipt(
+            verdict="PASS",
+            summary="ok",
+            ticket_id="TICK-CORE-NOTARGET",
+            examiner_cid="cid-examiner-2",
+        )
+        rec, _, _ = build_and_write_refactor_receipt(
+            target_repo=self.repo_path,
+            work_dir=self.repo_path,
+            slug="no-target",
+            base_branch="development",
+            ticket=no_target_ticket,
+            examiner_receipt=examiner,
+            surgeon_cid="cid-surgeon-1",
+        )
+        before = rec.seal_2_metrics["before"]
+        self.assertGreaterEqual(before.get("max_cc", 0), 5, f"Expected backfilled max_cc >= 5, got: {before}")
+        self.assertGreater(before.get("sloc", 0), 0, f"Expected backfilled sloc > 0, got: {before}")
+
+        # Brand-new-only slice absent from base_branch keeps before max_cc == 0 and sloc == 0
+        self._git("checkout", "-B", "refactor/brand-new-only", "development")
+        self._write_and_commit(
+            {"tools/brand_new_only.py": "def fresh(x: int) -> int:\n    if x > 0:\n        return x\n    return 0\n"},
+            "refactor: add brand new file only",
+        )
+        new_ticket = Ticket(
+            ticket_id="TICK-CORE-NEWONLY",
+            track="core",
+            domain="tools",
+            rule_id="RULE-NEW",
+            severity="NORMAL",
+            target_file="",
+            line_number=1,
+            fingerprint="fp-newonly",
+            description="Brand new file only",
+            suggested_fix="Add helper",
+            branch_name="refactor/brand-new-only",
+            expected_files=[],
+            before_metrics={},
+        )
+        rec_new, _, _ = build_and_write_refactor_receipt(
+            target_repo=self.repo_path,
+            work_dir=self.repo_path,
+            slug="brand-new-only",
+            base_branch="development",
+            ticket=new_ticket,
+            examiner_receipt=examiner,
+            surgeon_cid="cid-surgeon-1",
+        )
+        self.assertEqual(rec_new.seal_2_metrics["before"].get("max_cc", 0), 0)
+        self.assertEqual(rec_new.seal_2_metrics["before"].get("sloc", 0), 0)
+
+    def test_f2_one_way_door_500_loc_counts_prod_only_excluding_tests_and_docs(self) -> None:
+        from tools.brigade.refactor_receipt import build_and_write_refactor_receipt
+
+        # 1. diff_text with 100 prod + 600 tests + 400 docs -> Two-way door (prod=100 <= 500)
+        mixed_diff = self._build_unified_diff([
+            ("src/lib/mod.ts", 60, 40),
+            ("tests/mod.test.ts", 400, 200),
+            ("docs/guide.md", 300, 100),
+        ])
+        door_mixed, blast_mixed = ship_prep.classify_merge_danger(
+            ["src/lib/mod.ts", "tests/mod.test.ts", "docs/guide.md"],
+            diff_stat="3 files changed, 760 insertions(+), 340 deletions(-)",
+            diff_text=mixed_diff,
+            is_refactor=True,
+        )
+        self.assertTrue(
+            door_mixed.startswith("Two-way door"),
+            f"100 prod + 600 tests + 400 docs must stay Two-way door, got: {door_mixed} ({blast_mixed})",
+        )
+        self.assertEqual(blast_mixed["one_way_reasons"], [])
+
+        # 2. 501 prod lines MUST trigger One-way door
+        big_prod_diff = self._build_unified_diff([("src/lib/mod.ts", 300, 201)])
+        door_501, blast_501 = ship_prep.classify_merge_danger(
+            ["src/lib/mod.ts"],
+            diff_stat="1 file changed, 300 insertions(+), 201 deletions(-)",
+            diff_text=big_prod_diff,
+            is_refactor=True,
+        )
+        self.assertTrue(door_501.startswith("One-way door"), f"501 prod lines must trigger One-way door, got: {door_501}")
+        self.assertTrue(blast_501["one_way_reasons"])
+
+        # 3. End-to-end git repo: prepare_ship_payload & build_and_write_refactor_receipt exclude tests/ and docs/
+        self._git("checkout", "-b", "refactor/tests-docs-heavy")
+        prod_lines = "\n".join(f"export const v{i} = {i};" for i in range(100)) + "\n"
+        test_lines = "\n".join(f"const t{i} = {i};" for i in range(600)) + "\n"
+        doc_lines = "\n".join(f"Line {i} documentation." for i in range(400)) + "\n"
+        self._write_and_commit(
+            {
+                "src/lib/mod.ts": prod_lines,
+                "tests/mod.test.ts": test_lines,
+                "docs/guide.md": doc_lines,
+            },
+            "refactor: 100 prod + 600 tests + 400 docs",
+        )
+        rec_ticket = Ticket(
+            ticket_id="TICK-CORE-MIXEDLOC",
+            track="core",
+            domain="mod",
+            rule_id="RULE-CLEAN",
+            severity="NORMAL",
+            target_file="src/lib/mod.ts",
+            line_number=1,
+            fingerprint="fp-mixedloc",
+            description="Mixed LOC refactor",
+            suggested_fix="Clean",
+            branch_name="refactor/tests-docs-heavy",
+            before_metrics={"db_leaks": 0, "max_cc": 1, "sloc": 0},
+        )
+        ex = ExaminerReceipt(verdict="PASS", summary="ok", ticket_id="TICK-CORE-MIXEDLOC", examiner_cid="cid-e")
+        receipt, _, _ = build_and_write_refactor_receipt(
+            target_repo=self.repo_path,
+            work_dir=self.repo_path,
+            slug="tests-docs-heavy",
+            base_branch="development",
+            ticket=rec_ticket,
+            examiner_receipt=ex,
+            surgeon_cid="cid-s",
+        )
+        self.assertTrue(
+            str(receipt.seal_1_intent["door_type"]).startswith("Two-way door"),
+            f"RefactorReceipt must stay Two-way door when prod=100, got: {receipt.seal_1_intent}",
+        )
+        ok_ship, res_ship, err_ship = ship_prep.prepare_ship_payload(self.repo_path, base_branch="development")
+        self.assertTrue(ok_ship, err_ship)
+        self.assertTrue(
+            res_ship.door_type.startswith("Two-way door"),
+            f"prepare_ship_payload must stay Two-way door when prod=100, got: {res_ship.door_type}",
+        )
+
+    def test_f2_show_me_body_uses_safe_git_push_refspec_without_dash_u(self) -> None:
+        self._git("checkout", "-b", "feat/safe-push-refspec")
+        self._write_and_commit(
+            {
+                ".edge/specs/safe-push.md": (
+                    "---\n"
+                    "slug: safe-push\n"
+                    "expected_files:\n"
+                    "  - src/lib/safe.ts\n"
+                    "---\n\n"
+                    "# Safe Push Spec\n\n"
+                    "Summary: Emit safe refspec.\n"
+                ),
+                "src/lib/safe.ts": "export const safe = true;\n",
+            },
+            "feat(safe-push): add safe helper",
+        )
+
+        # Default (split_branches=False): git push origin HEAD:refs/heads/<branch>, no -u
+        ok_def, res_def, err_def = ship_prep.prepare_ship_payload(
+            self.repo_path,
+            base_branch="development",
+            split_branches=False,
+        )
+        self.assertTrue(ok_def, err_def)
+        plan_def = next(p for p in res_def.spec_plans if p.spec_slug == "safe-push")
+        self.assertNotIn("git push -u", plan_def.show_me_body)
+        self.assertIn(
+            f"git push origin HEAD:refs/heads/{plan_def.pr_branch}",
+            plan_def.show_me_body,
+            f"Default mode must push HEAD:refs/heads/<branch>:\n{plan_def.show_me_body}",
+        )
+
+        # Split-branch mode (split_branches=True): git push origin <branch>:refs/heads/<branch>, no HEAD, no -u
+        ok_split, res_split, err_split = ship_prep.prepare_ship_payload(
+            self.repo_path,
+            base_branch="development",
+            split_branches=True,
+        )
+        self.assertTrue(ok_split, err_split)
+        plan_split = next(p for p in res_split.spec_plans if p.spec_slug == "safe-push")
+        self.assertNotIn("git push -u", plan_split.show_me_body)
+        self.assertNotIn("HEAD:refs/heads/", plan_split.show_me_body)
+        self.assertIn(
+            f"git push origin {plan_split.pr_branch}:refs/heads/{plan_split.pr_branch}",
+            plan_split.show_me_body,
+            f"Split-branch mode must push <branch>:refs/heads/<branch>:\n{plan_split.show_me_body}",
+        )
+
+    def test_f2_feature_finish_slice_no_auto_merge_message_never_claims_auto_merged(self) -> None:
+        self._git("checkout", "-B", "feat/no-auto-merge", "development")
+        self._write_and_commit(
+            {"src/components/Button.tsx": "export const Button = () => null;\n"},
+            "feat: tweak button component",
+        )
+        fsm = BrigadeFSM(self.repo_path)
+        fsm.state.base_branch = "development"
+        fsm.state.current_state = CycleState.STAGING
+        fsm.state.active_branch = "feat/no-auto-merge"
+        fsm.state.active_ticket = Ticket(
+            ticket_id="TICK-FEAT-NOAUTO",
+            track="feature",
+            domain="ui",
+            rule_id="SLICE-NOAUTO",
+            severity="NORMAL",
+            target_file="src/components/Button.tsx",
+            line_number=1,
+            fingerprint="fp-noauto",
+            description="Button tweak without auto-merge",
+            suggested_fix="Open PR without auto-merge",
+            branch_name="feat/no-auto-merge",
+        )
+        fsm.state.examiner_receipt = ExaminerReceipt(
+            verdict="PASS",
+            summary="ok",
+            ticket_id="TICK-FEAT-NOAUTO",
+            examiner_cid="cid-e",
+        )
+        fsm.save()
+
+        recorded: Dict[str, List[List[str]]] = {"gh": []}
+
+        def fake_run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+            cmd_list = [str(c) for c in cmd] if isinstance(cmd, (list, tuple)) else str(cmd).split()
+            if cmd_list[:2] == ["git", "push"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd_list and Path(cmd_list[0]).name == "gh":
+                recorded["gh"].append(cmd_list)
+                if "create" in cmd_list:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/org/repo/pull/202\n", stderr="")
+            return _ORIG_SUBPROCESS_RUN(cmd, *args, **kwargs)
+
+        with patch("subprocess.run", side_effect=fake_run):
+            ok, msg = fsm.finish_slice(open_pr=True, auto_merge_two_way=False)
+
+        self.assertTrue(ok, msg)
+        self.assertEqual([c for c in recorded["gh"] if "merge" in c], [])
+        msg_low = msg.lower()
+        self.assertNotIn("auto-merged", msg_low, f"Feature --no-auto-merge must NOT claim auto-merged: {msg}")
+        self.assertTrue(
+            "auto-merge disabled" in msg_low or "without auto-merge" in msg_low or "disabled" in msg_low,
+            f"Expected explicit auto-merge disabled message, got: {msg}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
