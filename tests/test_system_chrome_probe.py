@@ -55,17 +55,18 @@ def test_ac01_resolve_system_chrome_precedence_cross_platform_and_wsl(monkeypatc
 
     # 5. Windows (win32) system Chrome path via PROGRAMFILES
     win_chrome = os.path.join(r"C:\Program Files", "Google", "Chrome", "Application", "chrome.exe")
+    expected_win_chrome = win_chrome.replace("/", "\\").lower()
     monkeypatch.setattr(
         os.path,
         "exists",
-        lambda p: str(p).replace("/", "\\").lower() == win_chrome.lower(),
+        lambda p: str(p).replace("/", "\\").lower() == expected_win_chrome,
     )
     monkeypatch.setattr(shutil, "which", lambda _n: None)
     found_win = resolve(
         env={"PROGRAMFILES": r"C:\Program Files", "PROGRAMFILES(X86)": r"C:\Program Files (x86)"},
         platform_name="win32",
     )
-    assert found_win is not None and found_win.replace("/", "\\").lower() == win_chrome.lower()
+    assert found_win is not None and found_win.replace("/", "\\").lower() == expected_win_chrome
 
     # 6. shutil.which fallback when hardcoded platform paths are absent
     monkeypatch.setattr(os.path, "exists", lambda _p: False)

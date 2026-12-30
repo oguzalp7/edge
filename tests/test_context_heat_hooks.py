@@ -59,6 +59,7 @@ def _isolate_heat_hooks_env(
     monkeypatch.setenv("EDGE_ACTIVE_STATIONS_FILE", str(stations_file))
     monkeypatch.setenv("EDGE_TIER_STATE_PATH", str(tier_file))
     monkeypatch.setattr(guard, "ACTIVE_STATIONS_FILE", stations_file)
+    monkeypatch.chdir(tmp_path)
 
     for key in (
         "EDGE_AFK",
@@ -871,9 +872,12 @@ def test_ac1_3_fork_hijack_guard_goldfish_and_sharded_handle_mismatch(
 
 
 def test_ac1_3_reverse_race_post_tool_enriches_real_cid_without_ghost(
+    tmp_path: Path,
     _isolate_heat_hooks_env: Dict[str, Path],
 ) -> None:
     stations_file = _isolate_heat_hooks_env["stations_file"]
+    repo_dir = tmp_path / "repo_reverse_race"
+    repo_dir.mkdir(parents=True, exist_ok=True)
     parent_cid = "11111111-2222-3333-4444-777777777777"
     real_cid = "bbbb1111-2222-3333-4444-555566667777"
 
@@ -890,6 +894,7 @@ def test_ac1_3_reverse_race_post_tool_enriches_real_cid_without_ghost(
     guard.handle_post_tool(
         {
             "conversationId": parent_cid,
+            "cwd": str(repo_dir),
             "toolCall": {
                 "name": "swarm",
                 "args": {
@@ -910,9 +915,12 @@ def test_ac1_3_reverse_race_post_tool_enriches_real_cid_without_ghost(
 
 
 def test_ac1_3_sharded_kill_and_model_scoped_by_swarm_name_and_exhausted_to_terminated(
+    tmp_path: Path,
     _isolate_heat_hooks_env: Dict[str, Path],
 ) -> None:
     stations_file = _isolate_heat_hooks_env["stations_file"]
+    repo_dir = tmp_path / "repo_sharded_ops"
+    repo_dir.mkdir(parents=True, exist_ok=True)
     parent_cid = "11111111-2222-3333-4444-888888888888"
 
     _seed_station(
@@ -938,6 +946,7 @@ def test_ac1_3_sharded_kill_and_model_scoped_by_swarm_name_and_exhausted_to_term
     guard.handle_post_tool(
         {
             "conversationId": parent_cid,
+            "cwd": str(repo_dir),
             "toolCall": {
                 "name": "swarm",
                 "args": {"action": "model", "name": "coder-2", "model": "gemini-4-neon-high"},
@@ -952,6 +961,7 @@ def test_ac1_3_sharded_kill_and_model_scoped_by_swarm_name_and_exhausted_to_term
     guard.handle_post_tool(
         {
             "conversationId": parent_cid,
+            "cwd": str(repo_dir),
             "toolCall": {"name": "swarm", "args": {"action": "kill", "name": "coder-1"}},
         }
     )

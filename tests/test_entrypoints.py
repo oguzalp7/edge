@@ -152,61 +152,145 @@ def test_pyproject_toml_scripts_uv_unmanaged_and_pytest_pythonpath() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _discover_posix_bin_wrappers() -> list[Path]:
+    bin_dir = REPO_ROOT / "bin"
+    assert bin_dir.is_dir(), "Missing bin/ directory"
+    wrappers = sorted(
+        p
+        for p in bin_dir.iterdir()
+        if p.is_file() and p.suffix.lower() != ".cmd" and not p.name.startswith(".")
+    )
+    assert wrappers, "Expected at least one non-.cmd POSIX wrapper under bin/"
+    return wrappers
+
+
+def _discover_shell_scripts() -> list[Path]:
+    scripts_dir = REPO_ROOT / "scripts"
+    if not scripts_dir.is_dir():
+        return []
+    return sorted(p for p in scripts_dir.glob("*.sh") if p.is_file())
+
+
+def _assert_git_index_executable(rel_paths: Iterable[str]) -> None:
+    if not shutil.which("git"):
+        return
+    bad_modes: list[str] = []
+    for rel_posix in rel_paths:
+        git_ls = subprocess.run(
+            ["git", "ls-files", "--stage", "--", rel_posix],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        if git_ls.returncode == 0 and git_ls.stdout.strip():
+            line = git_ls.stdout.strip()
+            if not line.startswith("100755 "):
+                bad_modes.append(f"{rel_posix} ({line.split()[0]})")
+    assert not bad_modes, (
+        "git index mode must be 100755 for all POSIX wrappers and shell scripts: "
+        + ", ".join(bad_modes)
+    )
+
+
 def test_posix_bin_wrappers_lf_executable_syntax_and_execution(tmp_path: Path) -> None:
     expected_targets = {
         "brigade": "tools.brigade.cli",
         "edge-doctor": "tools.doctor.cli",
+        "edge": "tools.cli",
+        "edge-distill": "tools.distill.cli",
     }
-    for name, target_mod in expected_targets.items():
-        wrapper = REPO_ROOT / "bin" / name
-        assert wrapper.is_file(), f"Missing POSIX wrapper bin/{name}"
+    wrappers = _discover_posix_bin_wrappers()
+    discovered_names = {w.name for w in wrappers}
+    for req_name in expected_targets:
+        assert req_name in discovered_names, f"Missing expected POSIX wrapper bin/{req_name}"
+
+    for wrapper in wrappers:
         raw = wrapper.read_bytes()
-        assert b"\r" not in raw, f"bin/{name} must use LF-only line endings"
+        assert b"\r" not in raw, f"bin/{wrapper.name} must use LF-only line endings"
         text = raw.decode("utf-8")
-        assert text.startswith("#!/usr/bin/env sh")
-        assert target_mod in text
+        assert text.startswith("#!/usr/bin/env sh"), f"bin/{wrapper.name} must start with #!/usr/bin/env sh"
+        if wrapper.name in expected_targets:
+            assert expected_targets[wrapper.name] in text, (
+                f"bin/{wrapper.name} must invoke {expected_targets[wrapper.name]}"
+            )
         assert "oguz" not in text.lower()
 
-        if os.name == "posix":
-            assert os.stat(wrapper).st_mode & stat.S_IXUSR, f"bin/{name} must be executable (chmod +x)"
-            if shutil.which("sh"):
-                syn = subprocess.run(["sh", "-n", str(wrapper)], capture_output=True, text=True)
-                assert syn.returncode == 0, f"Invalid POSIX sh syntax in bin/{name}: {syn.stderr}"
+    # Cross-OS git index mode check (runs on Windows, macOS, and Linux)
+    _assert_git_index_executable(f"bin/{w.name}" for w in wrappers)
 
-            git_ls = subprocess.run(
-                ["git", "ls-files", "--stage", "--", f"bin/{name}"],
-                cwd=str(REPO_ROOT),
+    if os.name == "posix":
+        non_exec = [
+            f"bin/{w.name}"
+            for w in wrappers
+            if not (os.access(w, os.X_OK) and (os.stat(w).st_mode & stat.S_IXUSR))
+        ]
+        assert not non_exec, f"POSIX bin wrappers must be executable (+x): {', '.join(non_exec)}"
+
+        if shutil.which("sh"):
+            for wrapper in wrappers:
+                syn = subprocess.run(["sh", "-n", str(wrapper)], capture_output=True, text=True)
+                assert syn.returncode == 0, f"Invalid POSIX sh syntax in bin/{wrapper.name}: {syn.stderr}"
+
+            ext_cwd = tmp_path / "external_cwd"
+            ext_cwd.mkdir()
+            sub_env = _isolated_sub_env(tmp_path)
+
+            for wrapper in wrappers:
+                proc_help = subprocess.run(
+                    [str(wrapper), "--help"],
+                    cwd=str(ext_cwd),
+                    env=sub_env,
+                    capture_output=True,
+                    text=True,
+                )
+                assert proc_help.returncode == 0, (
+                    f"bin/{wrapper.name} --help failed (exit {proc_help.returncode}): {proc_help.stderr}"
+                )
+                assert proc_help.stdout.strip(), f"bin/{wrapper.name} --help produced empty stdout"
+
+            proc_doc = subprocess.run(
+                [str(REPO_ROOT / "bin" / "edge-doctor"), "--json"],
+                cwd=str(ext_cwd),
+                env=sub_env,
                 capture_output=True,
                 text=True,
             )
-            if git_ls.returncode == 0 and git_ls.stdout.strip():
-                assert git_ls.stdout.strip().startswith("100755 "), f"git index mode for bin/{name} must be 100755"
+            assert proc_doc.returncode == 0, proc_doc.stderr
+            parsed = json.loads(proc_doc.stdout.strip())
+            assert parsed["hooks_health"]["ok"] is True
 
-    if os.name == "posix" and shutil.which("sh"):
-        ext_cwd = tmp_path / "external_cwd"
-        ext_cwd.mkdir()
-        sub_env = _isolated_sub_env(tmp_path)
 
-        proc_brig = subprocess.run(
-            [str(REPO_ROOT / "bin" / "brigade"), "--help"],
-            cwd=str(ext_cwd),
-            env=sub_env,
-            capture_output=True,
-            text=True,
+def test_shell_scripts_lf_git_executable_mode_and_syntax() -> None:
+    scripts = _discover_shell_scripts()
+    assert scripts, "Expected at least one scripts/*.sh file"
+    assert any(s.name == "setup-node.sh" for s in scripts), "Expected scripts/setup-node.sh"
+
+    for script in scripts:
+        raw = script.read_bytes()
+        assert b"\r" not in raw, f"scripts/{script.name} must use LF-only line endings"
+        text = raw.decode("utf-8")
+        assert text.startswith("#!/usr/bin/env ") or text.startswith("#!/bin/"), (
+            f"scripts/{script.name} must declare a POSIX shebang"
         )
-        assert proc_brig.returncode == 0, proc_brig.stderr
-        assert "brigade" in proc_brig.stdout.lower()
+        assert "oguz" not in text.lower()
 
-        proc_doc = subprocess.run(
-            [str(REPO_ROOT / "bin" / "edge-doctor"), "--json"],
-            cwd=str(ext_cwd),
-            env=sub_env,
-            capture_output=True,
-            text=True,
-        )
-        assert proc_doc.returncode == 0, proc_doc.stderr
-        parsed = json.loads(proc_doc.stdout.strip())
-        assert parsed["hooks_health"]["ok"] is True
+    # Cross-OS git index mode check (runs on Windows, macOS, and Linux)
+    _assert_git_index_executable(f"scripts/{s.name}" for s in scripts)
+
+    if os.name == "posix":
+        non_exec = [
+            f"scripts/{s.name}"
+            for s in scripts
+            if not (os.access(s, os.X_OK) and (os.stat(s).st_mode & stat.S_IXUSR))
+        ]
+        assert not non_exec, f"Shell scripts must be executable (+x): {', '.join(non_exec)}"
+
+        for script in scripts:
+            first_line = script.read_text(encoding="utf-8").splitlines()[0]
+            shell_cmd = "bash" if "bash" in first_line else "sh"
+            if shutil.which(shell_cmd):
+                syn = subprocess.run([shell_cmd, "-n", str(script)], capture_output=True, text=True)
+                assert syn.returncode == 0, f"Invalid {shell_cmd} syntax in scripts/{script.name}: {syn.stderr}"
 
 
 def test_windows_cmd_bin_wrappers_zero_goto_python_discovery_and_execution(tmp_path: Path) -> None:
@@ -257,15 +341,63 @@ def test_windows_cmd_bin_wrappers_zero_goto_python_discovery_and_execution(tmp_p
 def test_gitattributes_enforces_cross_os_line_endings() -> None:
     attr_path = REPO_ROOT / ".gitattributes"
     assert attr_path.is_file()
-    lines = {" ".join(ln.strip().split()) for ln in attr_path.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    ordered_lines = [
+        " ".join(ln.strip().split())
+        for ln in attr_path.read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    lines = set(ordered_lines)
     for required in (
         "hooks/dispatch.cmd text eol=lf",
-        "bin/brigade text eol=lf",
-        "bin/edge-doctor text eol=lf",
         "bin/*.cmd text eol=crlf",
         "*.sh text eol=lf",
     ):
         assert required in lines, f".gitattributes missing {required!r}"
+
+    has_ordered_bin_wildcard = (
+        "bin/* text eol=lf" in lines
+        and ordered_lines.index("bin/* text eol=lf") < ordered_lines.index("bin/*.cmd text eol=crlf")
+    )
+    wrappers = _discover_posix_bin_wrappers()
+    missing_lf_rules = [
+        f"bin/{w.name}"
+        for w in wrappers
+        if not has_ordered_bin_wildcard and f"bin/{w.name} text eol=lf" not in lines
+    ]
+    assert not missing_lf_rules, (
+        ".gitattributes must enforce 'text eol=lf' for all non-.cmd bin/* wrappers "
+        f"(missing: {', '.join(missing_lf_rules)})"
+    )
+
+    if shutil.which("git"):
+        lf_targets = [f"bin/{w.name}" for w in wrappers] + [f"scripts/{s.name}" for s in _discover_shell_scripts()]
+        proc = subprocess.run(
+            ["git", "check-attr", "eol", "--", *lf_targets],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            non_lf = [ln for ln in proc.stdout.splitlines() if ln.strip() and not ln.strip().endswith(": eol: lf")]
+            assert not non_lf, f"git check-attr did not resolve eol=lf for: {non_lf}"
+
+        cmd_wrappers = sorted(
+            f"bin/{p.name}"
+            for p in (REPO_ROOT / "bin").iterdir()
+            if p.is_file() and p.suffix.lower() == ".cmd"
+        )
+        if cmd_wrappers:
+            proc_cmd = subprocess.run(
+                ["git", "check-attr", "eol", "--", *cmd_wrappers],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+            )
+            if proc_cmd.returncode == 0:
+                non_crlf = [
+                    ln for ln in proc_cmd.stdout.splitlines() if ln.strip() and not ln.strip().endswith(": eol: crlf")
+                ]
+                assert not non_crlf, f"git check-attr did not resolve eol=crlf for: {non_crlf}"
 
 
 # ---------------------------------------------------------------------------

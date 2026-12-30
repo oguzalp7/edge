@@ -604,9 +604,12 @@ class TestBrigadeGuard(unittest.TestCase):
         with open(transcript_file, "w", encoding="utf-8") as f:
             f.write(real_line + "\n")
 
+        repo_dir = Path(self.temp_dir.name) / "repo_subagent"
+        repo_dir.mkdir(parents=True, exist_ok=True)
         payload = {
             "conversationId": parent_cid,
             "transcriptPath": str(transcript_file),
+            "cwd": str(repo_dir),
             "toolCall": {
                 "name": "invoke_subagent",
                 "args": {
@@ -1041,6 +1044,8 @@ class TestStationSelectorRotation(unittest.TestCase):
         # Must extract conversationId directly from payload["toolResponse"] dict
         # without requiring transcript.jsonl to exist on disk!
         with patch.object(guard, "ACTIVE_STATIONS_FILE", self.store_path):
+            repo_dir = Path(self.temp_dir.name) / "repo_direct_dict"
+            repo_dir.mkdir(parents=True, exist_ok=True)
             payload = {
                 "toolCall": {
                     "name": "invoke_subagent",
@@ -1049,7 +1054,8 @@ class TestStationSelectorRotation(unittest.TestCase):
                 "toolResponse": {
                     "conversationId": "cid-surgeon-direct-999"
                 },
-                "conversationId": "orch-parent"
+                "conversationId": "orch-parent",
+                "cwd": str(repo_dir),
             }
             res = guard.handle_post_tool(payload)
             envelope = self.store.load()
@@ -1061,13 +1067,16 @@ class TestStationSelectorRotation(unittest.TestCase):
         # Must extract conversationId directly from payload["toolResponse"] string
         # without requiring transcript.jsonl to exist on disk!
         with patch.object(guard, "ACTIVE_STATIONS_FILE", self.store_path):
+            repo_dir = Path(self.temp_dir.name) / "repo_direct_str"
+            repo_dir.mkdir(parents=True, exist_ok=True)
             payload = {
                 "toolCall": {
                     "name": "invoke_subagent",
                     "args": {"role": "CODER"}
                 },
                 "toolResponse": '{"conversationId": "cid-coder-str-888", "status": "started"}',
-                "conversationId": "orch-parent"
+                "conversationId": "orch-parent",
+                "cwd": str(repo_dir),
             }
             res = guard.handle_post_tool(payload)
             envelope = self.store.load()
@@ -1988,6 +1997,8 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         self.assertNotIn("SPEC_CRITIC", brigade_data["stations"])
 
     def test_handle_post_tool_window_edge_and_snake_case_cids(self):
+        repo_dir = self.temp_path / "repo_window_edge"
+        repo_dir.mkdir(parents=True, exist_ok=True)
         # 1. Window edge (preceding_planner is None) WITHOUT "Created the following subagent" -> rejected
         tp_reject = self._write_transcript("edge_reject.jsonl", [{
             "step_index": 50,
@@ -1998,6 +2009,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         guard.handle_post_tool({
             "conversationId": "orch-parent",
             "transcriptPath": str(tp_reject),
+            "cwd": str(repo_dir),
             "toolCall": {"name": "invoke_subagent", "args": {"Role": "CODER"}},
         })
         self.assertNotIn("55555555-2222-3333-4444-555555555555", self.store.load().get_stations())
@@ -2013,6 +2025,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         guard.handle_post_tool({
             "conversationId": "orch-parent",
             "transcriptPath": str(tp_singular),
+            "cwd": str(repo_dir),
             "toolCall": {"name": "invoke_subagent", "args": {"Role": "CODER"}},
         })
         stations = self.store.load().get_stations()
@@ -2038,6 +2051,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         guard.handle_post_tool({
             "conversationId": "orch-parent",
             "transcriptPath": str(tp_paired),
+            "cwd": str(repo_dir),
             "toolCall": {"name": "invoke_subagent", "args": {"Role": "EXAMINER"}},
         })
         stations = self.store.load().get_stations()
@@ -2048,6 +2062,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         cid_primary = "88888888-2222-3333-4444-555555555555"
         guard.handle_post_tool({
             "conversationId": "orch-parent",
+            "cwd": str(repo_dir),
             "toolCall": {"name": "invoke_subagent", "args": {"Role": "RESEARCHER"}},
             "output": f'\\"conversation_id\\": \\"{cid_primary}\\"',
         })
@@ -2055,6 +2070,7 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         cid_result = "88888888-aaaa-3333-4444-555555555555"
         guard.handle_post_tool({
             "conversationId": "orch-parent",
+            "cwd": str(repo_dir),
             "toolCall": {"name": "invoke_subagent", "args": {"Role": "RESEARCHER"}},
             "result": f'{{"conversation_id": "{cid_result}"}}',
         })
@@ -2442,8 +2458,11 @@ class TestGuardRoleDetectionAndPostToolHardening(unittest.TestCase):
         # 2. Custom swarmName persisted via post_tool is emitted in post_message(text="@<handle> ...")
         custom_parent = "orch-custom-handle"
         custom_cid = "cccc1111-2222-3333-4444-555566667777"
+        custom_repo = self.temp_path / "repo_custom_handle"
+        custom_repo.mkdir(parents=True, exist_ok=True)
         guard.handle_post_tool({
             "conversationId": custom_parent,
+            "cwd": str(custom_repo),
             "toolCall": {"name": "swarm", "args": {"action": "add", "name": "implementer", "brief": "Code"}},
             "toolResponse": {"conversationId": custom_cid},
         })
